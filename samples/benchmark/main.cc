@@ -101,6 +101,17 @@ timer_event_stop(const char* format, ...)
     }
 }
 void
+calculate_timestep()
+{
+    acDeviceSetInput(acGridGetDevice(),AC_dt,dt);
+    acDeviceSetInput(acGridGetDevice(),AC_SUBSTEP,(AC_SUBSTEP_NUMBER)2);
+    AcTaskGraph* dsl_graph = acGetOptimizedDSLTaskGraph(AC_calc_timestep);
+    const AcReal start = MPI_Wtime();
+    acGridExecuteTaskGraph(dsl_graph,1);
+    const AcReal end   = MPI_Wtime();
+    fprintf(stderr,"Calculating timestep on its own took %.14e\n", end-start);
+}
+void
 integrate(const AcReal dt)
 {
     //acGridIntegrate(STREAM_DEFAULT, dt);
@@ -243,6 +254,7 @@ main(int argc, char** argv)
         // Verification run
         const size_t nsteps = 10;
         for (size_t i = 0; i < nsteps; ++i) {
+	    calculate_timestep();
 	    integrate(dt);
 
             if (!pid) {
