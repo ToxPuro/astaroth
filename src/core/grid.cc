@@ -259,6 +259,7 @@ acGridMPIComm()
     ERRCHK_ALWAYS(grid.mpi_initialized);
     return astaroth_comm;
 }
+
 AcSubCommunicators
 acGridMPISubComms()
 {
@@ -580,7 +581,22 @@ free_astaroth_sub_communicators()
 		if (*comm != MPI_COMM_NULL && *comm != MPI_Comm{})
 			ERRCHK_ALWAYS(MPI_Comm_free(comm) == MPI_SUCCESS); // sets *comm to MPI_COMM_NULL
 	}
-}
+//destroy_astaroth_sub_communicators()
+//{
+//        if (astaroth_sub_comms.all != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.all);
+//
+//        if (astaroth_sub_comms.x != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.x);
+//        if (astaroth_sub_comms.y != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.y);
+//        if (astaroth_sub_comms.z != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.z);
+//
+//        if (astaroth_sub_comms.reverse_x != MPI_COMM_NULL) MPI_Comm_free(astaroth_sub_comms.reverse_x);
+//        if (astaroth_sub_comms.reverse_y != MPI_COMM_NULL) MPI_Comm_free(astaroth_sub_comms.reverse_y);
+//        if (astaroth_sub_comms.reverse_z != MPI_COMM_NULL) MPI_Comm_free(astaroth_sub_comms.reverse_z);
+//
+//        if (astaroth_sub_comms.xy != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.xy);
+//        if (astaroth_sub_comms.xz != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.xz);
+//        if (astaroth_sub_comms.yz != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.yz);
+//}
 
 static void
 create_astaroth_comm(const AcMeshInfo info)
@@ -1008,9 +1024,7 @@ acGridInitBase(const AcMesh user_mesh)
     grid.nn = acGetLocalNN(acDeviceGetLocalConfig(device));
     grid.mpi_tag_space_count = 0;
 
-
     acDeviceUpdate(device,acDeviceGetLocalConfig(device));
-
 
     create_astaroth_sub_communicators();
     grid.initialized   = true;
@@ -1127,6 +1141,7 @@ acGridQuit(void)
         MPI_Comm_free(&astaroth_comm);
     }
     grid.mpi_initialized = false;
+    //destroy_astaroth_sub_communicators();
     // acDecompositionInfoDestroy(&grid.decomposition_info);
 
     return AC_SUCCESS;
