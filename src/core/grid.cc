@@ -247,9 +247,7 @@ ac_MPI_Init_thread(int thread_level)
 void
 ac_MPI_Finalize()
 {
-    if (astaroth_comm != MPI_COMM_WORLD && astaroth_comm != MPI_COMM_NULL) {
-        MPI_Comm_free(&astaroth_comm);
-    }
+    free_astaroth_communicators();
     MPI_Finalize();
 }
 
@@ -568,8 +566,11 @@ create_astaroth_sub_communicators()
 }
 
 static void
-free_astaroth_sub_communicators()
+free_astaroth_communicators()
 {
+	if (astaroth_comm != MPI_COMM_WORLD && astaroth_comm != MPI_COMM_NULL && astaroth_comm != MPI_Comm{}) {
+	    ERRCHK_ALWAYS(MPI_Comm_free(&astaroth_comm) == MPI_SUCCESS);
+	}
 	astaroth_sub_comms.all = MPI_COMM_NULL;
 	MPI_Comm* comms[] = {
 		&astaroth_sub_comms.x,         &astaroth_sub_comms.y,         &astaroth_sub_comms.z,
@@ -581,22 +582,7 @@ free_astaroth_sub_communicators()
 		if (*comm != MPI_COMM_NULL && *comm != MPI_Comm{})
 			ERRCHK_ALWAYS(MPI_Comm_free(comm) == MPI_SUCCESS); // sets *comm to MPI_COMM_NULL
 	}
-//destroy_astaroth_sub_communicators()
-//{
-//        if (astaroth_sub_comms.all != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.all);
-//
-//        if (astaroth_sub_comms.x != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.x);
-//        if (astaroth_sub_comms.y != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.y);
-//        if (astaroth_sub_comms.z != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.z);
-//
-//        if (astaroth_sub_comms.reverse_x != MPI_COMM_NULL) MPI_Comm_free(astaroth_sub_comms.reverse_x);
-//        if (astaroth_sub_comms.reverse_y != MPI_COMM_NULL) MPI_Comm_free(astaroth_sub_comms.reverse_y);
-//        if (astaroth_sub_comms.reverse_z != MPI_COMM_NULL) MPI_Comm_free(astaroth_sub_comms.reverse_z);
-//
-//        if (astaroth_sub_comms.xy != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.xy);
-//        if (astaroth_sub_comms.xz != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.xz);
-//        if (astaroth_sub_comms.yz != MPI_COMM_NULL) MPI_Comm_free(&astaroth_sub_comms.yz);
-//}
+}
 
 static void
 create_astaroth_comm(const AcMeshInfo info)
@@ -1136,12 +1122,8 @@ acGridQuit(void)
     acQuitDecomposition(grid.submesh.info[AC_decompose_strategy]);
     acKernelsClean();
     acRuntimeQuit();
-    free_astaroth_sub_communicators();
-    if (astaroth_comm != MPI_COMM_WORLD && astaroth_comm != MPI_COMM_NULL) {
-        MPI_Comm_free(&astaroth_comm);
-    }
+    free_astaroth_communicators();
     grid.mpi_initialized = false;
-    //destroy_astaroth_sub_communicators();
     // acDecompositionInfoDestroy(&grid.decomposition_info);
 
     return AC_SUCCESS;
