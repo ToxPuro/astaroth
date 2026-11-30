@@ -57,6 +57,45 @@ struct GpuVtxBufHandles
 	VertexBufferHandle field[NUM_COMMUNICATED_FIELDS+1];
 	void* ptr[NUM_VTXBUF_HANDLES+1];
 };
+/*
+  Grid coarsening in z near the y boundaries (see AC_coarse_z_ncoarse in built-in/variables.h).
+  Returns the coarsening factor nphi of row y (0 if the row is not coarsened).
+*/
+static inline __device__ int
+coarse_z_nphi(const int y)
+{
+    const int ncoarse = VAL(AC_coarse_z_ncoarse);
+    if (ncoarse <= 1) return 0;
+    int k = 0;
+    if (VAL(AC_domain_coordinates).y == 0)                                k = y - VAL(AC_nmin).y + 1;
+    if ((k < 1 || k > ncoarse-1) && VAL(AC_domain_coordinates).y == VAL(AC_domain_decomposition).y-1)
+                                                                          k = VAL(AC_nlocal_max).y - y;
+    if (k < 1 || k > ncoarse-1) return 0;
+    return (ncoarse + k - 1)/k;
+}
+/*
+  z index of the point to be sent for the point (y,z) of a halo segment starting at z0 with z extent nz_seg.
+  In the coarsened rows, a segment sent in z (z extent NGHOST, at the lower or upper end of the domain)
+  takes the NGHOST nearest coarse-grid points instead of the NGHOST nearest points (as Pencil Code's mpicomm).
+*/
+static inline __device__ int
+coarse_z_src(const int y, const int z, const int z0, const int nz_seg)
+{
+    if (VAL(AC_coarse_z_ncoarse) <= 1 || nz_seg != NGHOST) return z;
+    const int nphi = coarse_z_nphi(y);
+    if (nphi <= 1) return z;
+    const int n1 = VAL(AC_nmin).z;
+    const int nz = VAL(AC_nlocal).z;
+    const int first = n1 + ((nphi - nz % nphi)*VAL(AC_domain_coordinates).z) % nphi;
+    if (z0 == n1) return first + (z-n1)*nphi;
+    if (z0 == n1+nz-NGHOST)
+    {
+        const int last = first + ((n1+nz-1-first)/nphi)*nphi;
+        return last - (n1+nz-1-z)*nphi;
+    }
+    return z;
+}
+
 static __global__ void
 kernel_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const int3 dims,
                  AcRealPacked* packed)
@@ -76,7 +115,7 @@ kernel_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const int3 dim
 
     const int i_unpacked = i_packed + vba_start.x;
     const int j_unpacked = j_packed + vba_start.y;
-    const int k_unpacked = k_packed + vba_start.z;
+    const int k_unpacked = coarse_z_src(j_unpacked, k_packed + vba_start.z, vba_start.z, dims.z);
 
     const int packed_idx   = i_packed +        //
                            j_packed * dims.x + //
@@ -133,7 +172,7 @@ lagrangian_correction(const int j, const Field3 coords, const int3 indexes)
 
 static __global__ void
 kernel_unpack_data(const AcRealPacked* packed, const int3 vba_start, const int3 dims,
-                   GpuVtxBufHandles out)
+                   GpuVtxBufHandles out, const bool reverse_y = false)
 {
     KERNEL_DIMS_PREFIX
     const int i_packed = threadIdx.x + blockIdx.x * blockDim.x;
@@ -149,7 +188,8 @@ kernel_unpack_data(const AcRealPacked* packed, const int3 vba_start, const int3 
     }
 
     const int i_unpacked = i_packed + vba_start.x;
-    const int j_unpacked = j_packed + vba_start.y;
+    //reverse_y: halo received across a pole (rows are mirrored)
+    const int j_unpacked = (reverse_y ? dims.y-1-j_packed : j_packed) + vba_start.y;
     const int k_unpacked = k_packed + vba_start.z;
 
     const int packed_idx   = i_packed +        //
@@ -235,7 +275,7 @@ kernel_partial_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const 
 
     const int i_unpacked = i_packed + vba_start.x;
     const int j_unpacked = j_packed + vba_start.y;
-    const int k_unpacked = k_packed + vba_start.z;
+    const int k_unpacked = coarse_z_src(j_unpacked, k_packed + vba_start.z, vba_start.z, dims.z);
 
     const int packed_idx   = i_packed +        //
                            j_packed * dims.x + //
@@ -292,7 +332,7 @@ kernel_partial_move_data(GpuVtxBufHandles in, const int3 src_start, const int3 d
 
     const int i_unpacked = i_packed + src_start.x;
     const int j_unpacked = j_packed + src_start.y;
-    const int k_unpacked = k_packed + src_start.z;
+    const int k_unpacked = coarse_z_src(j_unpacked, k_packed + src_start.z, src_start.z, dims.z);
 
     const int i_dst = i_packed + dst_start.x;
     const int j_dst = j_packed + dst_start.y;
@@ -434,7 +474,7 @@ kernel_partial_unpack_data_rb(GpuVtxBufHandles in, const AcReal* packed,const in
 
 static __global__ void
 kernel_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, const float* single_packed, const __half* half_packed, const int3 vba_start, const int3 dims,
-                           size_t num_vtxbufs)
+                           size_t num_vtxbufs, const bool reverse_y = false)
 {
     KERNEL_DIMS_PREFIX
     const int i_packed = threadIdx.x + blockIdx.x * blockDim.x;
@@ -450,7 +490,8 @@ kernel_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, const floa
     }
 
     const int i_unpacked = i_packed + vba_start.x;
-    const int j_unpacked = j_packed + vba_start.y;
+    //reverse_y: halo received across a pole (rows are mirrored)
+    const int j_unpacked = (reverse_y ? dims.y-1-j_packed : j_packed) + vba_start.y;
     const int k_unpacked = k_packed + vba_start.z;
 
     const int packed_idx   = i_packed +        //
@@ -510,7 +551,7 @@ acKernelPackDataFull(const cudaStream_t stream, const VertexBufferArray vba, con
 
 AcResult
 acKernelUnpackDataFull(const cudaStream_t stream, const AcRealPacked* packed, const Volume vba_start,
-                   const Volume dims, VertexBufferArray vba)
+                   const Volume dims, VertexBufferArray vba, const bool reverse_y = false)
 {
     catch_previous_errors_debug(AcKernel(0),"when packing data");
     (void)stream;
@@ -521,7 +562,7 @@ acKernelUnpackDataFull(const cudaStream_t stream, const AcRealPacked* packed, co
 
     GpuVtxBufHandles handles;
     for(int i = 0; i < NUM_VTXBUF_HANDLES; ++i) handles.ptr[i] = vba.on_device.in[i];
-    KERNEL_LAUNCH(kernel_unpack_data,bpg,tpb,0,stream)(packed, to_int3(vba_start), to_int3(dims), handles);
+    KERNEL_LAUNCH(kernel_unpack_data,bpg,tpb,0,stream)(packed, to_int3(vba_start), to_int3(dims), handles, reverse_y);
     ERRCHK_CUDA_KERNEL();
     return AC_SUCCESS;
 }
@@ -597,11 +638,11 @@ acKernelUnpackData(const cudaStream_t stream,
 			  const float* single_packed,
 			  const __half* half_packed,
                           const Volume vba_start, const Volume dims, VertexBufferArray vba,
-                          const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs)
+                          const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs, const bool reverse_y)
 {
     //done to ensure performance backwards compatibility
     if(num_vtxbufs == NUM_COMMUNICATED_FIELDS && (NUM_HALF_PRECISION_FIELDS + NUM_SINGLE_PRECISION_FIELDS) == 0)
-	    return acKernelUnpackDataFull(stream,packed,vba_start,dims,vba);
+	    return acKernelUnpackDataFull(stream,packed,vba_start,dims,vba,reverse_y);
     const dim3 tpb{32, 8, 1};
     [[maybe_unused]] const dim3 bpg{(unsigned int)ceil(dims.x / (double)tpb.x),
                    (unsigned int)ceil(dims.y / (double)tpb.y),
@@ -613,7 +654,7 @@ acKernelUnpackData(const cudaStream_t stream,
       gpu_handles.ptr[i] = vba.on_device.in[vtxbufs[i]];
     }
     KERNEL_LAUNCH(kernel_partial_unpack_data,bpg,tpb,0,stream)(gpu_handles,packed, single_packed, half_packed, to_int3(vba_start), to_int3(dims), 
-                                                        num_vtxbufs);
+                                                        num_vtxbufs, reverse_y);
     ERRCHK_CUDA_KERNEL();
     return AC_SUCCESS;
 }

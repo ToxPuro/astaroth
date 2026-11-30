@@ -478,7 +478,8 @@ acBoundaryCondition(const AcBoundary boundary, const AcKernel kernel, const Fiel
 			    "To skip this check set AC_allow_non_periodic_bcs_with_periodic_grid to true!\n"
 				);
     	}
-    	if(kernel == BOUNDCOND_PERIODIC && !acDeviceGetLocalConfig(acGridGetDevice())[AC_periodic_grid].y && boundary & BOUNDARY_Y)
+    	if(kernel == BOUNDCOND_PERIODIC && !acDeviceGetLocalConfig(acGridGetDevice())[AC_periodic_grid].y && boundary & BOUNDARY_Y
+    	   && !acDeviceGetLocalConfig(acGridGetDevice())[AC_pole_periodic_y])
     	{
     	        fatal("%s","Periodic boundary condition in Y even though AC_periodic_grid.y is false!!\n");
     	}
@@ -1798,7 +1799,8 @@ shear_periodic_get_lhs_recv_offsets()
 }
 
 static std::vector<int>
-get_recv_counterpart_ranks(const Device device, const int rank, const int3 output_region_id, const bool shear_periodic)
+get_recv_counterpart_ranks(const Device device, const int rank, const int3 output_region_id, const bool shear_periodic,
+                           const bool pole_periodic = false)
 {
     const auto proc_strategy = acDeviceGetLocalConfig(device)[AC_proc_mapping_strategy];
     const auto decomp = uint3_64(acDeviceGetLocalConfig(device)[AC_domain_decomposition]);
@@ -1808,6 +1810,12 @@ get_recv_counterpart_ranks(const Device device, const int rank, const int3 outpu
     {
 	    return getPid(pid3d,decomp,proc_strategy);
     };
+    if(pole_periodic)
+    {
+	    //Across the pole: same y process, phi+pi, i.e. z shifted by half of the decomposition
+	    //(sending and receiving partner are the same process)
+	    return {get_pid({target_pid.x, my_pid.y, target_pid.z + (int)decomp.z/2})};
+    }
     if(shear_periodic)
     {
 	    const std::vector<int> offsets = 
@@ -1826,7 +1834,8 @@ get_recv_counterpart_ranks(const Device device, const int rank, const int3 outpu
 }
 
 static std::vector<int>
-get_send_counterpart_ranks(const Device device, const int rank, const int3 output_region_id, const bool shear_periodic)
+get_send_counterpart_ranks(const Device device, const int rank, const int3 output_region_id, const bool shear_periodic,
+                           const bool pole_periodic = false)
 {
     const auto proc_strategy = acDeviceGetLocalConfig(device)[AC_proc_mapping_strategy];
     const auto decomp = uint3_64(acDeviceGetLocalConfig(device)[AC_domain_decomposition]);
@@ -1836,6 +1845,12 @@ get_send_counterpart_ranks(const Device device, const int rank, const int3 outpu
     {
 	    return getPid(pid3d,decomp,proc_strategy);
     };
+    if(pole_periodic)
+    {
+	    //Across the pole: same y process, phi+pi, i.e. z shifted by half of the decomposition
+	    //(sending and receiving partner are the same process)
+	    return {get_pid({target_pid.x, my_pid.y, target_pid.z + (int)decomp.z/2})};
+    }
     if(shear_periodic)
     {
 
@@ -1903,7 +1918,8 @@ get_precision_field_count(const std::vector<Field>& fields, const AcPrecision pr
 // HaloExchangeTask
 HaloExchangeTask::HaloExchangeTask(AcTaskDefinition op, int order_, const Volume start, const Volume dims, int tag_0, int halo_region_tag,
                                    AcGridInfo grid_info, Device device_,
-                                   std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_, const bool shear_periodic_)
+                                   std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_, const bool shear_periodic_,
+                                   const bool pole_periodic_)
     : Task(order_,
 	   {Region(RegionFamily::Exchange_input, halo_region_tag,  op.communicates_boundary, BOUNDARY_NONE, start, dims, op.halo_sizes, {std::vector<Field>(op.fields_in,  op.fields_in + op.num_fields_in) ,op.profiles_in, op.num_profiles_in ,op.outputs_in, op.num_outputs_in},3,op.red_black_state)},
            Region(RegionFamily::Exchange_output, halo_region_tag, op.communicates_boundary, shear_periodic_ ? BOUNDARY_Y: BOUNDARY_NONE, start, dims, op.halo_sizes, {std::vector<Field>(op.fields_out,op.fields_out+op.num_fields_out),op.profiles_reduce_out, op.num_profiles_reduce_out ,op.outputs_out, op.num_outputs_out},3,op.red_black_state),
@@ -1911,6 +1927,7 @@ HaloExchangeTask::HaloExchangeTask(AcTaskDefinition op, int order_, const Volume
       sending(op.sending ? get_sending(op.ray_direction  ,input_regions[0].id)     : false),
       receiving(op.receiving ? get_receiving(op.ray_direction,input_regions[0].id) : false),
       shear_periodic(shear_periodic_),
+      pole_periodic(pole_periodic_),
       red_black(op.red_black_state),
 
       // MPI tags are namespaced to avoid collisions with other MPI tasks
@@ -1920,13 +1937,16 @@ HaloExchangeTask::HaloExchangeTask(AcTaskDefinition op, int order_, const Volume
 		      receiving ? get_precision_field_count(input_regions[0].memory.fields,AC_REAL_PRECISION) : 0, 
 		      receiving ? get_precision_field_count(input_regions[0].memory.fields,AC_SINGLE_PRECISION) : 0,  
 		      receiving ? get_precision_field_count(input_regions[0].memory.fields,AC_HALF_PRECISION) : 0,  
-		      tag_0, input_regions[0].tag, get_recv_counterpart_ranks(device_,rank,output_region.id,shear_periodic), 
+		      tag_0, input_regions[0].tag, get_recv_counterpart_ranks(device_,rank,output_region.id,shear_periodic,pole_periodic), 
 		      HaloMessageType::Receive),
       send_buffers(input_regions[0].dims,  
 		      sending   ? get_precision_field_count(output_region.memory.fields,AC_REAL_PRECISION) : 0,   
 		      sending   ? get_precision_field_count(output_region.memory.fields,AC_SINGLE_PRECISION) : 0,   
 		      sending   ? get_precision_field_count(output_region.memory.fields,AC_HALF_PRECISION) : 0,   
-		      tag_0, Region::id_to_tag(-output_region.id),get_send_counterpart_ranks(device_,rank,output_region.id,shear_periodic), HaloMessageType::Send)
+		      //Across a pole the partner's region has the same y direction: (x,y,z) -> (-x,y,-z)
+		      tag_0, pole_periodic ? Region::id_to_tag((int3){-output_region.id.x,output_region.id.y,-output_region.id.z})
+		                           : Region::id_to_tag(-output_region.id),
+		      get_send_counterpart_ranks(device_,rank,output_region.id,shear_periodic,pole_periodic), HaloMessageType::Send)
 {
     auto& input_region = input_regions[0];
     // Create stream for packing/unpacking
@@ -2071,7 +2091,7 @@ HaloExchangeTask::unpack()
     {
 	    acKernelUnpackData(stream, msg->real_data, msg->single_data, msg->half_data,output_region.position, output_region.dims,
 	                               vba, output_region.memory.fields.data(),
-			    		output_region.memory.fields.size());
+			    		output_region.memory.fields.size(), pole_periodic);
     }
 }
 
@@ -2088,7 +2108,7 @@ HaloExchangeTask::sendingToItself()
 	MPI_Comm_size(acGridMPIComm(), &n_procs);
 	//For now enable optim only if there is only a single proc
 	//Because reasoning about kernel moves is too difficult for the async tasks in TaskGraph
-	return !shear_periodic && rank == send_buffers.get_current_buffer()->counterpart_ranks[0] && n_procs == 1 && !acDeviceGetLocalConfig(device)[AC_skip_single_gpu_optim];
+	return !shear_periodic && !pole_periodic && rank == send_buffers.get_current_buffer()->counterpart_ranks[0] && n_procs == 1 && !acDeviceGetLocalConfig(device)[AC_skip_single_gpu_optim];
 }
 
 void

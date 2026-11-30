@@ -410,8 +410,17 @@ rk_intermediate_split_first(Field3 f, int step_num)
 	}
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_intermediate(Field f, real df, int step_num, real dt)
+/*
+ A client can define AC_RK_SKIP_POINT (bool expression for the current vertex) to keep
+ vertices unchanged by the time integration, e.g., the points of Pencil Code's coarsened
+ rows near the poles which are not part of the coarse grid (they are interpolated).
+*/
+#ifndef AC_RK_SKIP_POINT
+#define AC_RK_SKIP_POINT (false)
+#endif
+rk_intermediate(Field f, real df_in, int step_num, real dt)
 {
+	df = AC_RK_SKIP_POINT ? 0.0 : df_in
 	if(AC_rk_order == 1)
 		return rk1_intermediate(f,df,step_num,dt)
 	else if(AC_rk_order == 2)

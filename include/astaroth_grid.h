@@ -116,6 +116,9 @@ AcResult acGridIntegrateNonperiodic(const Stream stream, const AcReal dt);
 
 FUNC_DEFINE(AcResult, acGridHaloExchange,());
 
+/** Halo exchange of the communicated fields, only the faces of the halos (no edges and corners) */
+FUNC_DEFINE(AcResult, acGridHaloExchangeFaces,());
+
 FUNC_DEFINE(AcResult, acGridPeriodicBoundconds,(const Stream stream));
 
 

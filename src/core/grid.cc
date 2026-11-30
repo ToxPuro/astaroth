@@ -93,6 +93,7 @@ typedef struct Grid {
     Volume nn;
     std::shared_ptr<AcTaskGraph> default_tasks;
     std::shared_ptr<AcTaskGraph> halo_exchange_tasks;
+    std::shared_ptr<AcTaskGraph> halo_exchange_faces_tasks;
     std::shared_ptr<AcTaskGraph> periodic_bc_tasks;
     size_t mpi_tag_space_count;
     bool mpi_initialized;
@@ -1050,6 +1051,11 @@ acGridInitBase(const AcMesh user_mesh)
 	    grid.halo_exchange_tasks = std::shared_ptr<AcTaskGraph>(acGridBuildTaskGraph({
 		    			acHaloExchange(all_comm_fields_vec,halo_types)
 					}));
+	    //Only the faces of the halos 
+	    std::vector<facet_class_range> face_halo_types(all_comm_fields_vec.size(),(facet_class_range){1,1});
+	    grid.halo_exchange_faces_tasks = std::shared_ptr<AcTaskGraph>(acGridBuildTaskGraph({
+		    			acHaloExchange(all_comm_fields_vec,face_halo_types)
+					}));
     	    if(grid.submesh.info[AC_fully_periodic_grid])
 	    {
 	    		grid.periodic_bc_tasks = std::shared_ptr<AcTaskGraph>(acGridBuildTaskGraph({
@@ -1104,6 +1110,7 @@ acGridQuit(void)
 
     grid.default_tasks = nullptr;
     grid.halo_exchange_tasks    = nullptr;
+    grid.halo_exchange_faces_tasks = nullptr;
     grid.periodic_bc_tasks = nullptr;
     taskgraph_resources_release();
     acFreeTaskDefinitions();
@@ -2637,7 +2644,26 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
 		    				);
 		    //TP: because of the need to interpolate from multiple processes the whole stretch from 0 to AC_mlocal.y is done in a single task
 		    if(shear_periodic && id.y != 0) continue;
-                    auto task = std::make_shared<HaloExchangeTask>(op, i, start, dims, tag0, tag, grid_info, grid.device, swap_offset,shear_periodic);
+		    //Periodicity across the poles (see AC_pole_periodic_y): the y halos at the y boundaries come from the
+		    //process holding phi+pi. Process-local for decomposition.z == 1 (left to a DSL bc).
+		    const int3 coords = acGridGetLocalMeshInfo()[AC_domain_coordinates];
+		    //(only from an op on BOUNDARY_Y, otherwise e.g. a periodic op on BOUNDARY_Z would duplicate the corner tasks)
+		    const bool pole_periodic = acGridGetLocalMeshInfo()[AC_pole_periodic_y] && (op.boundary & BOUNDARY_Y) && (
+		    				   (id.y == -1 && coords.y == 0)
+		    				|| (id.y == 1  && coords.y == int(grid.decomposition.y-1))
+		    				);
+		    if(pole_periodic)
+		    {
+			if(grid.decomposition.z == 1) continue;
+			if(grid.decomposition.z % 2 != 0)
+			{
+				fatal("%s","AC_pole_periodic_y requires an even number of processes in z!\n");
+			}
+			//x corners/edges at an outer x boundary: left to the x bcs
+			const int x_partner = coords.x + id.x;
+			if((x_partner < 0 || x_partner >= int(grid.decomposition.x)) && !acGridGetLocalMeshInfo()[AC_periodic_grid].x) continue;
+		    }
+                    auto task = std::make_shared<HaloExchangeTask>(op, i, start, dims, tag0, tag, grid_info, grid.device, swap_offset,shear_periodic,pole_periodic);
 		    if(task->active)
 		    {
 			//On outer boundaries the non-periodic boundary condition takes presedence.
@@ -2652,7 +2678,7 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
 				}
 				continue;
 		    	}
-		    	if(id.y != 0 && !acGridGetLocalMeshInfo()[AC_periodic_grid].y && (region_boundary & BOUNDARY_Y))
+		    	if(id.y != 0 && !acGridGetLocalMeshInfo()[AC_periodic_grid].y && (region_boundary & BOUNDARY_Y) && !pole_periodic)
 		    	{
 				if(id.x == 0 && id.z == 0)
 				{
@@ -3231,6 +3257,11 @@ AcResult
 acGridHaloExchange()
 {
     return acGridExecuteTaskGraph(grid.halo_exchange_tasks.get(), 1);
+}
+AcResult
+acGridHaloExchangeFaces()
+{
+    return acGridExecuteTaskGraph(grid.halo_exchange_faces_tasks.get(), 1);
 }
 AcResult
 acGridPeriodicBoundconds(const Stream stream)
