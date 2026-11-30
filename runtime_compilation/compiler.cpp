@@ -532,6 +532,7 @@ acLoadLibrary(const AcMeshInfo info)
 #endif
     LOAD_DSYM(acGridSwapBuffers);
     LOAD_DSYM(acGridHaloExchange);
+    LOAD_DSYM(acGridHaloExchangeFaces);
     LOAD_DSYM(acGridPeriodicBoundconds);
     LOAD_DSYM(acGridReduceScal);
     LOAD_DSYM(acGridReduceVec);

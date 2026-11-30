@@ -364,6 +364,24 @@ bool AC_use_cuda_aware_mpi = true;
  */
 bool AC_use_cuda_aware_mpi_for_profile_reductions  = false;
 /**
+ * Grid coarsening in z near the y boundaries (Pencil Code's coarsening in phi near the poles
+ * in spherical coordinates). If > 1, the processes at the lower (upper) y boundary have for
+ * k=1..AC_coarse_z_ncoarse-1 the coarsened rows y=AC_nmin.y+k-1 (y=AC_nlocal_max.y-k), in which
+ * only every nphi=ceil(AC_coarse_z_ncoarse/k)-th point in z belongs to the coarse grid, the
+ * first one at z=AC_nmin.z+mod((nphi-mod(AC_nlocal.z,nphi))*AC_domain_coordinates.z,nphi).
+ * In these rows the z halo exchange communicates the nearest coarse-grid points instead of
+ * the nearest points, i.e., the z halos hold the neighboring coarse-grid points.
+ */
+run_const int AC_coarse_z_ncoarse = 0;
+/**
+ * Periodicity across the poles in y (spherical coordinates with theta in [0,pi] and the full phi range in z):
+ * with a z decomposition, the y halos at the y boundaries are received by BOUNDCOND_PERIODIC on BOUNDARY_Y
+ * from the process holding phi+pi (z coordinate shifted by decomposition.z/2), with the rows mirrored.
+ * With decomposition.z == 1 no tasks are created for it (the shift is process-local, to be done by a DSL bc).
+ * Requires an even decomposition.z. Signs for vector components are left to the user (DSL bc after it).
+ */
+run_const bool AC_pole_periodic_y = false;
+/**
  * Background shear flow stored on the host.
  * Used in the shear-periodic boundary conditions in x.
  */

@@ -3445,6 +3445,63 @@ Stencil derz_upwind_front
 #endif
 #endif
 
+/*
+ Hooks for z stencils on a grid coarsened in z (Pencil Code's grid coarsening near
+ the poles in spherical coordinates). A client defines before including this file:
+   AC_COARSE_Z_POINT   bool expression: the current vertex is a point of a coarsened row
+   AC_COARSE_Z_IDX(k)  z index of the k-th (k=-3..3) neighbor in z of the current vertex
+   AC_COARSE_Z_FAC     dz/dz_coarse (=1/coarsening factor) at the current vertex
+ The coarse stencils are 6th-order (2nd-order for the _2nd variants) as on the CPU.
+*/
+#ifndef AC_COARSE_Z_POINT
+#define AC_COARSE_Z_POINT (false)
+#define AC_COARSE_Z_IDX(k) (vertexIdx.z+(k))
+#define AC_COARSE_Z_FAC (1.0)
+#endif
+//The index is computed separately: nested array accesses in a field index are not allowed
+coarse_z_val(Field f, int k)
+{
+	const int coarse_iz = AC_COARSE_Z_IDX(k)
+	return f[vertexIdx.x][vertexIdx.y][coarse_iz]
+}
+#define AC_COARSE_Z_VAL(f,k) coarse_z_val(f,k)
+
+coarse_derz_stencil(Field f)
+{
+	return (1./60.)*(  45.*(AC_COARSE_Z_VAL(f,1)-AC_COARSE_Z_VAL(f,-1))
+	                 -  9.*(AC_COARSE_Z_VAL(f,2)-AC_COARSE_Z_VAL(f,-2))
+	                 +     (AC_COARSE_Z_VAL(f,3)-AC_COARSE_Z_VAL(f,-3)))
+}
+coarse_derz_2nd_stencil(Field f)
+{
+	return 0.5*(AC_COARSE_Z_VAL(f,1)-AC_COARSE_Z_VAL(f,-1))
+}
+coarse_derzz_neighbours_stencil(Field f)
+{
+	return (1./180.)*( 270.*(AC_COARSE_Z_VAL(f,1)+AC_COARSE_Z_VAL(f,-1))
+	                  - 27.*(AC_COARSE_Z_VAL(f,2)+AC_COARSE_Z_VAL(f,-2))
+	                  +  2.*(AC_COARSE_Z_VAL(f,3)+AC_COARSE_Z_VAL(f,-3)))
+}
+coarse_derzz_stencil(Field f)
+{
+	return coarse_derzz_neighbours_stencil(f) - (490./180.)*AC_COARSE_Z_VAL(f,0)
+}
+coarse_derzz_2nd_neighbours_stencil(Field f)
+{
+	return AC_COARSE_Z_VAL(f,1)+AC_COARSE_Z_VAL(f,-1)
+}
+coarse_derzz_2nd_stencil(Field f)
+{
+	return coarse_derzz_2nd_neighbours_stencil(f) - 2.*AC_COARSE_Z_VAL(f,0)
+}
+coarse_der6z_stencil(Field f)
+{
+	return  -20.*AC_COARSE_Z_VAL(f,0)
+	        +15.*(AC_COARSE_Z_VAL(f,1)+AC_COARSE_Z_VAL(f,-1))
+	        - 6.*(AC_COARSE_Z_VAL(f,2)+AC_COARSE_Z_VAL(f,-2))
+	        +    (AC_COARSE_Z_VAL(f,3)+AC_COARSE_Z_VAL(f,-3))
+}
+
 #define AC_GEN_DERX_WITH_EXTENSION(NAME,STENCIL_NAME,EXTENSION_NAME) \
 	elemental NAME##EXTENSION_NAME(Field f) \
 	{ \
@@ -3588,6 +3645,10 @@ dery(Profile<Y> prof)
 			else \
 			{ \
 				grid_factor = AC_inv_ds.z \
+			} \
+			if (AC_COARSE_Z_POINT) \
+			{ \
+				return coarse_##STENCIL(f)*coordinate_factor*grid_factor*AC_COARSE_Z_FAC \
 			} \
 			return STENCIL(f)*coordinate_factor*grid_factor \
 		} \
@@ -3868,7 +3929,15 @@ elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
 		{ \
 			grid_factor = inv_spacing_2 \
 		} \
-		res = STENCIL(f)*coordinate_factor*grid_factor \
+		res = 0.0 \
+		if (AC_COARSE_Z_POINT) \
+		{ \
+			res = coarse_##STENCIL(f)*coordinate_factor*grid_factor*AC_COARSE_Z_FAC*AC_COARSE_Z_FAC \
+		} \
+		else \
+		{ \
+			res = STENCIL(f)*coordinate_factor*grid_factor \
+		} \
 		if (AC_nonequidistant_grid.z) \
 		{ \
 			 res += AC_MAPPING_FUNC_TILDE_Z##EXTENSION_NAME*DERZ##EXTENSION_NAME(f) \
@@ -4598,6 +4667,11 @@ der6z(Field f)
 			coordinate_factor = factor_4*factor_2
 
 		}
+		if (AC_COARSE_Z_POINT)
+		{
+			coarse_fac_2 = AC_COARSE_Z_FAC*AC_COARSE_Z_FAC
+			return coarse_der6z_stencil(f)*coordinate_factor*AC_inv_ds_6.z*coarse_fac_2*coarse_fac_2*coarse_fac_2
+		}
 		return der6z_stencil(f)*coordinate_factor*AC_inv_ds_6.z
 	}
 }
@@ -4723,6 +4797,10 @@ derz_upwd(Field f)
 #if STENCIL_ORDER == 4
 		return der4z_stencil(f)*grid_factor*coordinate_factor
 #else
+		if (AC_COARSE_Z_POINT)
+		{
+			return coarse_der6z_stencil(f)*grid_factor*coordinate_factor*AC_COARSE_Z_FAC
+		}
 		return der6z_stencil(f)*grid_factor*coordinate_factor
 #endif
 #endif

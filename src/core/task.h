@@ -326,13 +326,15 @@ typedef class HaloExchangeTask : public Task {
     bool sending;
     bool receiving;
     bool shear_periodic;
+    bool pole_periodic; //y halo across a pole, see AC_pole_periodic_y
     AcRedBlackState red_black;
     HaloMessageSwapChain recv_buffers;
     HaloMessageSwapChain send_buffers;
   public:
     HaloExchangeTask(AcTaskDefinition op, int order_, const Volume start, const Volume dims, int tag_0, int halo_region_tag, AcGridInfo grid_info,
                      Device device_,
-                     std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_, const bool shear_periodic_);
+                     std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_, const bool shear_periodic_,
+                     const bool pole_periodic_ = false);
     ~HaloExchangeTask();
     HaloExchangeTask(const HaloExchangeTask& other)            = delete;
     HaloExchangeTask& operator=(const HaloExchangeTask& other) = delete;
