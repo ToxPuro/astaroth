@@ -191,6 +191,123 @@ getPid3D()
 	return getPid3D(ac_pid());
 }
 
+static int
+ac_x_color()
+{
+    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
+    return my_coordinates.y + my_coordinates.z*grid.decomposition.y;
+}
+
+static int
+ac_y_color()
+{
+    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
+    return my_coordinates.x + my_coordinates.z*grid.decomposition.x;
+}
+
+static int
+ac_z_color()
+{
+    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
+    return my_coordinates.x + my_coordinates.y*grid.decomposition.x;
+}
+
+static int
+ac_xy_color()
+{
+    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
+    return my_coordinates.z;
+}
+
+static int
+ac_xz_color()
+{
+    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
+    return my_coordinates.y;
+}
+
+static int
+ac_yz_color()
+{
+    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
+    return my_coordinates.x;
+}
+static MPI_Comm
+get_reversed_comm(const MPI_Comm comm)
+{
+	int rank, nprocs;
+	ERRCHK_ALWAYS(MPI_Comm_rank(comm, &rank) == MPI_SUCCESS);
+	ERRCHK_ALWAYS(MPI_Comm_size(comm, &nprocs) == MPI_SUCCESS);
+
+	int reverse_key = nprocs - 1 - rank;
+	MPI_Comm res;
+	ERRCHK_ALWAYS(MPI_Comm_split(comm, 0, reverse_key, &res) == MPI_SUCCESS);
+	return res;
+}
+
+static void
+create_astaroth_sub_communicators()
+{
+	astaroth_sub_comms.all = astaroth_comm;
+	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_x_color(),ac_pid(),&astaroth_sub_comms.x) == MPI_SUCCESS);
+	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_y_color(),ac_pid(),&astaroth_sub_comms.y) == MPI_SUCCESS);
+	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_z_color(),ac_pid(),&astaroth_sub_comms.z) == MPI_SUCCESS);
+
+	ERRCHK_ALWAYS(get_comm_size(astaroth_sub_comms.x) == (int)grid.decomposition.x);
+	ERRCHK_ALWAYS(get_comm_size(astaroth_sub_comms.y) == (int)grid.decomposition.y);
+	ERRCHK_ALWAYS(get_comm_size(astaroth_sub_comms.z) == (int)grid.decomposition.z);
+
+	astaroth_sub_comms.reverse_x = get_reversed_comm(astaroth_sub_comms.x);
+	astaroth_sub_comms.reverse_y = get_reversed_comm(astaroth_sub_comms.y);
+	astaroth_sub_comms.reverse_z = get_reversed_comm(astaroth_sub_comms.z);
+
+	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_xy_color(),ac_pid(),&astaroth_sub_comms.xy) == MPI_SUCCESS);
+	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_xz_color(),ac_pid(),&astaroth_sub_comms.xz) == MPI_SUCCESS);
+	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_yz_color(),ac_pid(),&astaroth_sub_comms.yz) == MPI_SUCCESS);
+}
+
+static void
+free_astaroth_communicators()
+{
+	if (astaroth_comm != MPI_COMM_WORLD && astaroth_comm != MPI_COMM_NULL && astaroth_comm != MPI_Comm{}) {
+	    ERRCHK_ALWAYS(MPI_Comm_free(&astaroth_comm) == MPI_SUCCESS);
+	}
+	astaroth_sub_comms.all = MPI_COMM_NULL;
+	MPI_Comm* comms[] = {
+		&astaroth_sub_comms.x,         &astaroth_sub_comms.y,         &astaroth_sub_comms.z,
+		&astaroth_sub_comms.reverse_x, &astaroth_sub_comms.reverse_y, &astaroth_sub_comms.reverse_z,
+		&astaroth_sub_comms.xy,        &astaroth_sub_comms.xz,        &astaroth_sub_comms.yz,
+	};
+	for (MPI_Comm* comm : comms) {
+		// zero-initialized (never created) handles are not valid communicators either
+		if (*comm != MPI_COMM_NULL && *comm != MPI_Comm{})
+			ERRCHK_ALWAYS(MPI_Comm_free(comm) == MPI_SUCCESS); // sets *comm to MPI_COMM_NULL
+	}
+}
+
+static void
+create_astaroth_comm(const AcMeshInfo info)
+{
+      if (astaroth_comm != MPI_COMM_NULL) MPI_Comm_free(&astaroth_comm); // avoid to hide already duplicated comms
+      switch(info[AC_MPI_comm_strategy])
+      { 
+	case AC_MPI_COMM_STRATEGY_DUP_WORLD:
+      		ERRCHK_ALWAYS(MPI_Comm_dup(MPI_COMM_WORLD,&astaroth_comm) == MPI_SUCCESS);
+		break;
+	case AC_MPI_COMM_STRATEGY_DUP_USER:
+	{
+		if(info.comm == NULL || info.comm->handle == MPI_COMM_NULL) fatal("%s","Cannot duplicate communicator since it is not loaded!\n");
+      		ERRCHK_ALWAYS(MPI_Comm_dup(info.comm->handle,&astaroth_comm) == MPI_SUCCESS);
+		break;
+	}
+	default:
+		fatal("%s","Unknown MPICommStrategy\n");
+      }
+      MPI_Barrier(astaroth_comm);
+
+      grid.mpi_initialized = true;
+}
+
 AcResult
 ac_MPI_Init()
 {
@@ -490,123 +607,7 @@ log_grid_debug_info(const AcMeshInfo info)
     MPI_Barrier(astaroth_comm);
 }
 
-static int
-ac_x_color()
-{
-    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
-    return my_coordinates.y + my_coordinates.z*grid.decomposition.y;
-}
 
-static int
-ac_y_color()
-{
-    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
-    return my_coordinates.x + my_coordinates.z*grid.decomposition.x;
-}
-
-static int
-ac_z_color()
-{
-    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
-    return my_coordinates.x + my_coordinates.y*grid.decomposition.x;
-}
-
-static int
-ac_xy_color()
-{
-    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
-    return my_coordinates.z;
-}
-
-static int
-ac_xz_color()
-{
-    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
-    return my_coordinates.y;
-}
-
-static int
-ac_yz_color()
-{
-    const int3 my_coordinates = grid.submesh.info[AC_domain_coordinates];
-    return my_coordinates.x;
-}
-static MPI_Comm
-get_reversed_comm(const MPI_Comm comm)
-{
-	int rank, nprocs;
-	ERRCHK_ALWAYS(MPI_Comm_rank(comm, &rank) == MPI_SUCCESS);
-	ERRCHK_ALWAYS(MPI_Comm_size(comm, &nprocs) == MPI_SUCCESS);
-
-	int reverse_key = nprocs - 1 - rank;
-	MPI_Comm res;
-	ERRCHK_ALWAYS(MPI_Comm_split(comm, 0, reverse_key, &res) == MPI_SUCCESS);
-	return res;
-}
-
-
-static void
-create_astaroth_sub_communicators()
-{
-	astaroth_sub_comms.all = astaroth_comm;
-	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_x_color(),ac_pid(),&astaroth_sub_comms.x) == MPI_SUCCESS);
-	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_y_color(),ac_pid(),&astaroth_sub_comms.y) == MPI_SUCCESS);
-	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_z_color(),ac_pid(),&astaroth_sub_comms.z) == MPI_SUCCESS);
-
-	ERRCHK_ALWAYS(get_comm_size(astaroth_sub_comms.x) == (int)grid.decomposition.x);
-	ERRCHK_ALWAYS(get_comm_size(astaroth_sub_comms.y) == (int)grid.decomposition.y);
-	ERRCHK_ALWAYS(get_comm_size(astaroth_sub_comms.z) == (int)grid.decomposition.z);
-
-	astaroth_sub_comms.reverse_x = get_reversed_comm(astaroth_sub_comms.x);
-	astaroth_sub_comms.reverse_y = get_reversed_comm(astaroth_sub_comms.y);
-	astaroth_sub_comms.reverse_z = get_reversed_comm(astaroth_sub_comms.z);
-
-	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_xy_color(),ac_pid(),&astaroth_sub_comms.xy) == MPI_SUCCESS);
-	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_xz_color(),ac_pid(),&astaroth_sub_comms.xz) == MPI_SUCCESS);
-	ERRCHK_ALWAYS(MPI_Comm_split(astaroth_comm,ac_yz_color(),ac_pid(),&astaroth_sub_comms.yz) == MPI_SUCCESS);
-}
-
-static void
-free_astaroth_communicators()
-{
-	if (astaroth_comm != MPI_COMM_WORLD && astaroth_comm != MPI_COMM_NULL && astaroth_comm != MPI_Comm{}) {
-	    ERRCHK_ALWAYS(MPI_Comm_free(&astaroth_comm) == MPI_SUCCESS);
-	}
-	astaroth_sub_comms.all = MPI_COMM_NULL;
-	MPI_Comm* comms[] = {
-		&astaroth_sub_comms.x,         &astaroth_sub_comms.y,         &astaroth_sub_comms.z,
-		&astaroth_sub_comms.reverse_x, &astaroth_sub_comms.reverse_y, &astaroth_sub_comms.reverse_z,
-		&astaroth_sub_comms.xy,        &astaroth_sub_comms.xz,        &astaroth_sub_comms.yz,
-	};
-	for (MPI_Comm* comm : comms) {
-		// zero-initialized (never created) handles are not valid communicators either
-		if (*comm != MPI_COMM_NULL && *comm != MPI_Comm{})
-			ERRCHK_ALWAYS(MPI_Comm_free(comm) == MPI_SUCCESS); // sets *comm to MPI_COMM_NULL
-	}
-}
-
-static void
-create_astaroth_comm(const AcMeshInfo info)
-{
-      if (astaroth_comm != MPI_COMM_NULL) MPI_Comm_free(&astaroth_comm); // avoid to hide already duplicated comms
-      switch(info[AC_MPI_comm_strategy])
-      { 
-	case AC_MPI_COMM_STRATEGY_DUP_WORLD:
-      		ERRCHK_ALWAYS(MPI_Comm_dup(MPI_COMM_WORLD,&astaroth_comm) == MPI_SUCCESS);
-		break;
-	case AC_MPI_COMM_STRATEGY_DUP_USER:
-	{
-		if(info.comm == NULL || info.comm->handle == MPI_COMM_NULL) fatal("%s","Cannot duplicate communicator since it is not loaded!\n");
-      		ERRCHK_ALWAYS(MPI_Comm_dup(info.comm->handle,&astaroth_comm) == MPI_SUCCESS);
-		break;
-	}
-	default:
-		fatal("%s","Unknown MPICommStrategy\n");
-      }
-      MPI_Barrier(astaroth_comm);
-
-      grid.mpi_initialized = true;
-}
 
 static void
 check_that_device_allocation_valid()
