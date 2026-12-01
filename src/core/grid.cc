@@ -245,13 +245,6 @@ ac_MPI_Init_thread(int thread_level)
     return AC_SUCCESS;
 }
 
-void
-ac_MPI_Finalize()
-{
-    free_astaroth_communicators();
-    MPI_Finalize();
-}
-
 MPI_Comm
 acGridMPIComm()
 {
@@ -1134,6 +1127,13 @@ acGridQuit(void)
     // acDecompositionInfoDestroy(&grid.decomposition_info);
 
     return AC_SUCCESS;
+}
+
+void
+ac_MPI_Finalize()
+{
+    free_astaroth_communicators();
+    MPI_Finalize();
 }
 
 AcResult
