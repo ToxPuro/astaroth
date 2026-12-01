@@ -51,6 +51,7 @@ var astaroth__grid_8h =
     [ "acGridGetDefaultTaskGraph", "astaroth__grid_8h.html#abf6a253d9b57d6f1fb78808cd97b3aec", null ],
     [ "acGridGetDevice", "astaroth__grid_8h.html#ae0b854c8640848dbbe92be1680019d92", null ],
     [ "acGridHaloExchange", "astaroth__grid_8h.html#afd9a291d85b680d8c51d064ff1caa492", null ],
+    [ "acGridHaloExchangeFaces", "astaroth__grid_8h.html#a69564cf4276deac8d22c526ae8fcfc96", null ],
     [ "acGridInitBase", "astaroth__grid_8h.html#aec9f2216f692c20cfbc1183b50c0001c", null ],
     [ "acGridInitialized", "astaroth__grid_8h.html#a41a853ed1458877c705cc9e9c7ba3f1d", null ],
     [ "acGridIntegrate", "astaroth__grid_8h.html#acd2008b9cacc6ba67d350b2ce1df5f02", null ],

@@ -214,6 +214,7 @@ Functions</h2></td></tr>
 <tr class="memitem:abf6a253d9b57d6f1fb78808cd97b3aec" id="r_abf6a253d9b57d6f1fb78808cd97b3aec"><td class="memItemLeft" align="right" valign="top"><a class="el" href="#ac339c5f974cd7716df6119c12b7158cd">AcTaskGraph</a> *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#abf6a253d9b57d6f1fb78808cd97b3aec">acGridGetDefaultTaskGraph</a> ()</td></tr>
 <tr class="memitem:ae0b854c8640848dbbe92be1680019d92" id="r_ae0b854c8640848dbbe92be1680019d92"><td class="memItemLeft" align="right" valign="top"><a class="el" href="astaroth__base_8h.html#a1dfe2d9de2ccb7457d6db278f84acbb7">Device</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ae0b854c8640848dbbe92be1680019d92">acGridGetDevice</a> (void)</td></tr>
 <tr class="memitem:afd9a291d85b680d8c51d064ff1caa492" id="r_afd9a291d85b680d8c51d064ff1caa492"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#afd9a291d85b680d8c51d064ff1caa492">acGridHaloExchange</a> ()</td></tr>
+<tr class="memitem:a69564cf4276deac8d22c526ae8fcfc96" id="r_a69564cf4276deac8d22c526ae8fcfc96"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a69564cf4276deac8d22c526ae8fcfc96">acGridHaloExchangeFaces</a> ()</td></tr>
 <tr class="memitem:aec9f2216f692c20cfbc1183b50c0001c" id="r_aec9f2216f692c20cfbc1183b50c0001c"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aec9f2216f692c20cfbc1183b50c0001c">acGridInitBase</a> (const <a class="el" href="structAcMesh.html">AcMesh</a> mesh)</td></tr>
 <tr class="memitem:a41a853ed1458877c705cc9e9c7ba3f1d" id="r_a41a853ed1458877c705cc9e9c7ba3f1d"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a41a853ed1458877c705cc9e9c7ba3f1d">acGridInitialized</a> ()</td></tr>
 <tr class="memitem:acd2008b9cacc6ba67d350b2ce1df5f02" id="r_acd2008b9cacc6ba67d350b2ce1df5f02"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#acd2008b9cacc6ba67d350b2ce1df5f02">acGridIntegrate</a> (const <a class="el" href="astaroth__base_8h.html#a0b8b584f5fb32277059bc4e6b9bcd6f0">Stream</a> <a class="el" href="astaroth__device_8h.html#abc2c7b08e62a1c0a64824760ed771e7b">stream</a>, const <a class="el" href="acreal_8h.html#a682ddafb17af19aa8f6e413da6625de0">AcReal</a> dt)</td></tr>
@@ -1172,6 +1173,24 @@ Functions</h2></td></tr>
         </tr>
       </table>
 </div><div class="memdoc">
+
+</div>
+</div>
+<a id="a69564cf4276deac8d22c526ae8fcfc96" name="a69564cf4276deac8d22c526ae8fcfc96"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a69564cf4276deac8d22c526ae8fcfc96">&#9670;&#160;</a></span>acGridHaloExchangeFaces()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a> acGridHaloExchangeFaces </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Halo exchange of the communicated fields, only the faces of the halos (no edges and corners) </p>
 
 </div>
 </div>
