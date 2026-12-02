@@ -373,6 +373,12 @@ bool AC_use_cuda_aware_mpi_for_profile_reductions  = false;
  * the nearest points, i.e., the z halos hold the neighboring coarse-grid points.
  */
 run_const int AC_coarse_z_ncoarse = 0;
+// Rule for the coarsening factor nphi of the row with distance k from the y boundary (as Pencil Code's
+// coarse_rule): 0: nphi=ceil(AC_coarse_z_ncoarse/k); 1 ('two-step'): row 1 gets N1, the largest divisor
+// of AC_ngrid.z not above AC_coarse_z_ncoarse, row k the smallest divisor d of AC_ngrid.z with
+// d*sin(theta_k) >= N1*sin(theta_1), theta_k=(k-1/2)*pi/AC_ngrid.y; 2 ('two-step-nested'): as 1, but d is a
+// divisor of the previous row's factor (nested coarse grids).
+run_const int AC_coarse_z_rule = 0;
 /**
  * Periodicity across the poles in y (spherical coordinates with theta in [0,pi] and the full phi range in z):
  * with a z decomposition, the y halos at the y boundaries are received by BOUNDCOND_PERIODIC on BOUNDARY_Y

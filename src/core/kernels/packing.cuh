@@ -71,7 +71,26 @@ coarse_z_nphi(const int y)
     if ((k < 1 || k > ncoarse-1) && VAL(AC_domain_coordinates).y == VAL(AC_domain_decomposition).y-1)
                                                                           k = VAL(AC_nlocal_max).y - y;
     if (k < 1 || k > ncoarse-1) return 0;
-    return (ncoarse + k - 1)/k;
+    if (VAL(AC_coarse_z_rule) == 0) return (ncoarse + k - 1)/k;
+    // 'two-step' (see AC_coarse_z_rule): same rule as coarse_nphi in Pencil Code's grid.f90
+    const int nzg = VAL(AC_ngrid).z;
+    int n1 = 1;
+    for (int d = min(ncoarse, nzg); d >= 1; --d) if (nzg % d == 0) { n1 = d; break; }
+    const double dth = M_PI/VAL(AC_ngrid).y;
+    if (VAL(AC_coarse_z_rule) == 1)
+    {
+        const double target = n1*sin(0.5*dth)/sin((k-0.5)*dth)*(1.-1e-9);
+        for (int d = 1; d <= nzg; ++d) if (nzg % d == 0 && d >= target) return d > 1 ? d : 0;
+        return 0;
+    }
+    // 'two-step-nested': each factor the smallest divisor of the previous row's factor above the threshold
+    int nphi = n1;
+    for (int kk = 2; kk <= k; ++kk)
+    {
+        const double target = n1*sin(0.5*dth)/sin((kk-0.5)*dth)*(1.-1e-9);
+        for (int d = 1; d <= nphi; ++d) if (nphi % d == 0 && d >= target) { nphi = d; break; }
+    }
+    return nphi > 1 ? nphi : 0;
 }
 /*
   z index of the point to be sent for the point (y,z) of a halo segment starting at z0 with z extent nz_seg.
