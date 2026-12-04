@@ -42,7 +42,7 @@
 #include "static_analysis.h"
 
 // clang-format off
-#include "kernel_reduce_info.h"
+#include "kernel_static_info.h"
 // clang-format on
 
 typedef void (*Kernel)(const int3, const int3, DeviceVertexBufferArray vba);
@@ -950,6 +950,57 @@ acResetScratchPadStates(VertexBufferArray vba)
   return AC_SUCCESS;
 }
 
+//Device copies of the gmem arrays a kernel writes. The autotuner runs a kernel many times on the live data,
+//so a kernel updating a gmem array in place (a[i] = a[i] + ...) would otherwise advance it many times.
+struct GmemBackup
+{
+	void* array;
+	void* copy;
+	size_t bytes;
+};
+template <typename P>
+struct backup_written_gmem_arrays_of_type
+{
+	void operator()(const AcKernel kernel, std::vector<GmemBackup>& backups)
+	{
+		for (P param : get_params<P>())
+		{
+			//kernel_static_info.h: the kernel contains an assignment to the array (it might not be executed)
+			if (!gmem_array_possibly_written(kernel,param)[param]) continue;
+			if (is_dconst(param) || !is_alive(param)) continue;
+			auto ptr = get_empty_pointer(param);
+			acMemcpyFromGmemArray(param,ptr);
+			if (ptr == nullptr) continue;
+			const size_t bytes = get_array_bytes(param,acGetArraysConfig());
+			if (bytes == 0) continue;
+			GmemBackup b{(void*)ptr,nullptr,bytes};
+			acDeviceMalloc(&b.copy,bytes);
+			ERRCHK_CUDA_ALWAYS(acMemcpy(b.copy,b.array,bytes,cudaMemcpyDeviceToDevice));
+			backups.push_back(b);
+		}
+	}
+};
+static std::vector<GmemBackup>
+backup_written_gmem_arrays(const AcKernel kernel)
+{
+	std::vector<GmemBackup> backups;
+	AcArrayTypes::run<backup_written_gmem_arrays_of_type>(kernel,backups);
+	ERRCHK_CUDA_ALWAYS(acDeviceSynchronize());
+	return backups;
+}
+static void
+restore_written_gmem_arrays(std::vector<GmemBackup>& backups)
+{
+	ERRCHK_CUDA_ALWAYS(acDeviceSynchronize());
+	for (auto& b : backups)
+	{
+		ERRCHK_CUDA_ALWAYS(acMemcpy(b.array,b.copy,b.bytes,cudaMemcpyDeviceToDevice));
+		acDeviceFree(&b.copy,b.bytes);
+	}
+	ERRCHK_CUDA_ALWAYS(acDeviceSynchronize());
+	backups.clear();
+}
+
 static AcAutotuneMeasurement
 get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const int num_iters)
 {
@@ -1127,6 +1178,7 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 	firstprint=false;
   }
   acLoadUniform(AC_autotuning_at_work, true);
+  auto gmem_backups = backup_written_gmem_arrays(kernel);
   for (size_t sample  = start_samples; sample < end_samples; ++sample)
   {
         auto x = samples[sample].x;
@@ -1187,6 +1239,7 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
         //        tpb.x, tpb.y, tpb.z, (double)milliseconds / num_iters);
         // fflush(stdout);
   }
+  restore_written_gmem_arrays(gmem_backups);
   acLoadUniform(AC_autotuning_at_work, false);
   best_measurement =  parallel_autotuning ? gather_best_measurement(best_measurement) : best_measurement;
   if (log) printAutotuningStatus(kernel,best_measurement.time/num_iters,100);

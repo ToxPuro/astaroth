@@ -91,7 +91,7 @@ typedef enum {
 #include "mem_access_helper_funcs.h"
 // clang-format on
 
-#include "kernel_reduce_info.h"
+#include "kernel_static_info.h"
 #include "stencilgen_calling_info.h"
 
 static const int AC_STENCIL_CALL = (1 << 2);

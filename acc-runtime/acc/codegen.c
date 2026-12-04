@@ -531,6 +531,9 @@ typedef struct
 
 static funcs_calling_info calling_info = {VEC_INITIALIZER, .called_funcs = NULL, .topological_index = NULL};
 static node_vec reduce_infos[MAX_FUNCS] = {[0 ... MAX_FUNCS -1] = VEC_INITIALIZER};
+//Assignments to gmem arrays in the code: gmem_write_funcs[i] (a kernel or function) assigns to the gmem array gmem_write_arrays[i]
+static string_vec gmem_write_funcs  = VEC_INITIALIZER;
+static string_vec gmem_write_arrays = VEC_INITIALIZER;
 
 void
 generate_error_messages()
@@ -2800,7 +2803,16 @@ gen_array_reads_base(ASTNode* node, const ASTNode* root, const string_vec dataty
     }
     else if(str_vec_contains(sym->tqualifiers,GLOBAL_MEM_STR))
     {
-	
+	if(is_left_child(NODE_ASSIGNMENT,node))
+	{
+		const ASTNode* func = get_parent_node(NODE_FUNCTION,node);
+		const ASTNode* func_id = func ? get_node_by_token(IDENTIFIER,func->lhs) : NULL;
+		if(func_id)
+		{
+			push(&gmem_write_funcs,intern(func_id->buffer));
+			push(&gmem_write_arrays,intern(sym->identifier));
+		}
+	}
     	if(!str_vec_contains(sym->tqualifiers,DYNAMIC_STR) && !is_left_child(NODE_ASSIGNMENT,node))
 	{
 		if(check_access_bounds)
@@ -4541,11 +4553,75 @@ gen_final_reductions(const char* datatype, const int kernel_index, ASTNode* comp
 
 }
 
+//Appends gmem_<type>_array_possibly_written[NUM_KERNELS][NUM_<TYPE>_ARRAYS+1] (C++ only) to kernel_static_info.h:
+//true if the kernel or a function it calls contains an assignment to the gmem array.
+//From the code since the analysis run executes only the path taken with zero kernel input params and data.
+void
+gen_gmem_array_possibly_written()
+{
+  FILE* fp = fopen("kernel_static_info.h","a");
+  fprintf(fp,"#ifdef __cplusplus\n"
+	     "//gmem_<type>_array_possibly_written[kernel][array]: the kernel (or a function it calls) contains an assignment to the gmem array.\n"
+	     "//NOTE: this only tells that the array might be written to, not that it is written to:\n"
+	     "//the assignment can be in a branch or loop that is not taken at run time.\n"
+	     "//Accessed via gmem_array_possibly_written(kernel,array_param), overloaded by the array param type.\n");
+  string_vec datatypes = get_all_datatypes();
+  for(size_t t = 0; t < datatypes.size; ++t)
+  {
+    const char* datatype_scalar = datatypes.data[t];
+    const char* datatype_arr    = sprintf_intern("%s*",datatype_scalar);
+    const char* define_name     = convert_to_define_name(datatype_scalar);
+    const char* uppr_name       = strupr(define_name);
+    const char* enum_name       = convert_to_enum_name(datatype_scalar);
+    fprintf(fp,"struct AcGmem%sArrayPossiblyWritten {bool table[NUM_KERNELS][NUM_%s_ARRAYS+1];};\n",enum_name,uppr_name);
+    fprintf(fp,"static constexpr AcGmem%sArrayPossiblyWritten\ngen_gmem_%s_array_possibly_written()\n{\n\tAcGmem%sArrayPossiblyWritten res{};\n",
+	       enum_name,define_name,enum_name);
+    for (size_t i = 0; i < num_symbols[0]; ++i)
+    {
+      if (symbol_table[i].tspecifier != KERNEL_STR) continue;
+      const char* kernel = symbol_table[i].identifier;
+      //the kernel and the functions it calls (transitively)
+      string_vec funcs = VEC_INITIALIZER;
+      push(&funcs,intern(kernel));
+      for(size_t j = 0; j < funcs.size; ++j)
+      {
+        const int index = str_vec_get_index(calling_info.names,funcs.data[j]);
+        if(index == -1 || !calling_info.called_funcs) continue;
+        const int_vec called = calling_info.called_funcs[index];
+        for(size_t k = 0; k < called.size; ++k)
+        {
+          const char* name = intern(calling_info.names.data[called.data[k]]);
+          if(!str_vec_contains(funcs,name)) push(&funcs,name);
+        }
+      }
+      string_vec arrays = VEC_INITIALIZER;
+      for(size_t j = 0; j < gmem_write_funcs.size; ++j)
+      {
+        const char* array = gmem_write_arrays.data[j];
+        if(!str_vec_contains(funcs,gmem_write_funcs.data[j]) || str_vec_contains(arrays,array)) continue;
+        const Symbol* sym = get_symbol(NODE_VARIABLE_ID,array,NULL);
+        if(!sym || sym->tspecifier != datatype_arr) continue;
+        push(&arrays,array);
+        fprintf(fp,"\tres.table[%s][%s] = true;\n",kernel,array);
+      }
+      free_str_vec(&arrays);
+      free_str_vec(&funcs);
+    }
+    fprintf(fp,"\treturn res;\n}\n"
+	       "static constexpr AcGmem%sArrayPossiblyWritten gmem_%s_array_possibly_written = gen_gmem_%s_array_possibly_written();\n"
+	       "static inline __attribute__((unused)) const bool*\n"
+	       "gmem_array_possibly_written(const AcKernel kernel, const %sArrayParam) {return gmem_%s_array_possibly_written.table[kernel];}\n",
+	       enum_name,define_name,define_name,enum_name,define_name);
+  }
+  free_str_vec(&datatypes);
+  fprintf(fp,"#endif\n");
+  fclose(fp);
+}
 void
 gen_kernel_reduce_outputs()
 {
   //extra padding to help some compilers
-  FILE* fp = fopen("kernel_reduce_info.h","w");
+  FILE* fp = fopen("kernel_static_info.h","w");
   fprintf(fp, "\nstatic const int kernel_calls_reduce[] = {");
 
   for (size_t i = 0; i < num_symbols[0]; ++i)
@@ -12473,7 +12549,10 @@ generate(const ASTNode* root_in, FILE* stream, const bool gen_mem_accesses, cons
   {
 	  string_vec array_read_datatypes = str_vec_copy(primitive_datatypes);
 	  push(&array_read_datatypes,COMPLEX_STR);
+	  free_str_vec(&gmem_write_funcs);
+	  free_str_vec(&gmem_write_arrays);
 	  gen_array_reads(root,root,array_read_datatypes);
+	  gen_gmem_array_possibly_written();
 	  free_str_vec(&array_read_datatypes);
   }
 

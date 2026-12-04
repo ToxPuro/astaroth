@@ -601,6 +601,16 @@ AC_END_C_DECLARATIONS
 	  return res;
   }
 
+  //Size in bytes of the array with the dimensions in info
+  template <typename P>
+  constexpr static size_t
+  get_array_bytes(const P array, const AcMeshInfo info)
+  {
+	  return sizeof(info[array][0])*get_array_length(array,info);
+  }
+  //The config the gmem arrays were last allocated/updated with (acAllocateArrays/acUpdateArrays)
+  const AcMeshInfo& acGetArraysConfig();
+
   template <typename P>
   constexpr static int
   get_dconst_array_length(const P array)
