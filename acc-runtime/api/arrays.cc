@@ -10,6 +10,14 @@
 #include "memcpy_to_gmem_arrays_decls.h"
 // clang-format on
 
+//The config the gmem arrays were last allocated/updated with: gives their sizes (get_array_bytes)
+static AcMeshInfo arrays_config{};
+const AcMeshInfo&
+acGetArraysConfig()
+{
+	return arrays_config;
+}
+
 template <typename P>
 struct allocate_arrays
 {
@@ -58,6 +66,7 @@ struct allocate_arrays
 AcResult
 acAllocateArrays(const AcMeshInfo config)
 {
+  arrays_config = config;
   AcArrayTypes::run<allocate_arrays>(config);
   return AC_SUCCESS;
 }
@@ -73,7 +82,7 @@ struct update_arrays
 			auto config_array = config[array];
 			auto gmem_array   = get_empty_pointer(array);
 			acMemcpyFromGmemArray(array,gmem_array);
-			size_t bytes = sizeof(config_array[0])*get_array_length(array,config);
+			const size_t bytes = get_array_bytes(array,config);
 			if (config_array == nullptr && gmem_array != nullptr) 
 				acDeviceFree((void**)&gmem_array,bytes);
 			else if (config_array != nullptr && gmem_array  == nullptr) 
@@ -86,6 +95,7 @@ struct update_arrays
 AcResult
 acUpdateArrays(const AcMeshInfo config)
 {
+  arrays_config = config;
   AcArrayTypes::run<update_arrays>(config);
   return AC_SUCCESS;
 }
