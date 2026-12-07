@@ -7,7 +7,13 @@
 #include <limits.h>
 #include <stdint.h>
 
+//TP: emulate GPU half precision (IEEE binary16: ~3 digits, overflow to inf above 65504) on the CPU
+#if defined(__FLT16_MAX__)
+typedef _Float16 __half;
+#else
+#warning "_Float16 not supported by the compiler: __half is emulated with float in the CPU build"
 typedef float __half;
+#endif
 typedef int cudaStream_t;
 typedef int cudaError_t;
 typedef int cudaSharedMemConfig;

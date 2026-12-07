@@ -1684,7 +1684,7 @@ HaloMessage::pin(const Device device, const cudaStream_t stream)
 {
     set_device(device);
     pinned       = true;
-    ERRCHK_CUDA(acMemcpyAsync(real_data_pinned, real_data, real_bytes, cudaMemcpyDefault, stream));
+    ERRCHK_CUDA(acMemcpyAsync(all_data_pinned, all_data, all_bytes, cudaMemcpyDefault, stream));
 }
 
 void
@@ -1695,7 +1695,7 @@ HaloMessage::unpin(const Device device, const cudaStream_t stream)
 
     set_device(device);
     pinned       = false;
-    ERRCHK_CUDA(acMemcpyAsync(real_data, real_data_pinned, real_bytes, cudaMemcpyDefault, stream));
+    ERRCHK_CUDA(acMemcpyAsync(all_data, all_data_pinned, all_bytes, cudaMemcpyDefault, stream));
 }
 
 // HaloMessageSwapChain
@@ -1914,6 +1914,30 @@ get_precision_field_count(const std::vector<Field>& fields, const AcPrecision pr
 }
 
 
+//TP: number of fields sent with the given precision when the communication precision is comm_precision
+//    (a field is sent in the lower of its storage precision and comm_precision)
+static size_t
+get_comm_precision_field_count(const std::vector<Field>& fields, const AcPrecision precision, const AcPrecision comm_precision)
+{
+	size_t count = 0;
+	for(auto& field : fields)
+	{
+		const AcPrecision storage = vtxbuf_precision[field];
+		count += ((storage > comm_precision ? storage : comm_precision) == precision);
+	}
+	return count;
+}
+static AcPrecision
+get_halo_exchange_comm_precision(const AcTaskDefinition op, const bool shear_periodic)
+{
+	//TP: the shear-periodic interpolation and the red-black kernels read only full precision buffers
+	if(shear_periodic || op.red_black_state != AC_RED_BLACK_STATE_NONE) return AC_REAL_PRECISION;
+	const AcPrecision res = acDeviceGetLocalConfig(acGridGetDevice())[AC_halo_exchange_precision];
+#if AC_LAGRANGIAN_GRID
+	if(res != AC_REAL_PRECISION) fatal("%s","AC_halo_exchange_precision has to be AC_REAL_PRECISION with AC_LAGRANGIAN_GRID\n");
+#endif
+	return res;
+}
 
 // HaloExchangeTask
 HaloExchangeTask::HaloExchangeTask(AcTaskDefinition op, int order_, const Volume start, const Volume dims, int tag_0, int halo_region_tag,
@@ -1929,20 +1953,21 @@ HaloExchangeTask::HaloExchangeTask(AcTaskDefinition op, int order_, const Volume
       shear_periodic(shear_periodic_),
       pole_periodic(pole_periodic_),
       red_black(op.red_black_state),
+      comm_precision(get_halo_exchange_comm_precision(op,shear_periodic_)),
 
       // MPI tags are namespaced to avoid collisions with other MPI tasks
       //TP: in recv_buffers the dims of input is used instead of output since normally they are the same
       //    and in case of shear periodic then output_dims is larger than the message dims
       recv_buffers(input_regions[0].dims,  
-		      receiving ? get_precision_field_count(input_regions[0].memory.fields,AC_REAL_PRECISION) : 0, 
-		      receiving ? get_precision_field_count(input_regions[0].memory.fields,AC_SINGLE_PRECISION) : 0,  
-		      receiving ? get_precision_field_count(input_regions[0].memory.fields,AC_HALF_PRECISION) : 0,  
+		      receiving ? get_comm_precision_field_count(input_regions[0].memory.fields,AC_REAL_PRECISION,comm_precision) : 0, 
+		      receiving ? get_comm_precision_field_count(input_regions[0].memory.fields,AC_SINGLE_PRECISION,comm_precision) : 0,  
+		      receiving ? get_comm_precision_field_count(input_regions[0].memory.fields,AC_HALF_PRECISION,comm_precision) : 0,  
 		      tag_0, input_regions[0].tag, get_recv_counterpart_ranks(device_,rank,output_region.id,shear_periodic,pole_periodic), 
 		      HaloMessageType::Receive),
       send_buffers(input_regions[0].dims,  
-		      sending   ? get_precision_field_count(output_region.memory.fields,AC_REAL_PRECISION) : 0,   
-		      sending   ? get_precision_field_count(output_region.memory.fields,AC_SINGLE_PRECISION) : 0,   
-		      sending   ? get_precision_field_count(output_region.memory.fields,AC_HALF_PRECISION) : 0,   
+		      sending   ? get_comm_precision_field_count(output_region.memory.fields,AC_REAL_PRECISION,comm_precision) : 0,   
+		      sending   ? get_comm_precision_field_count(output_region.memory.fields,AC_SINGLE_PRECISION,comm_precision) : 0,   
+		      sending   ? get_comm_precision_field_count(output_region.memory.fields,AC_HALF_PRECISION,comm_precision) : 0,   
 		      //Across a pole the partner's region has the same y direction: (x,y,z) -> (-x,y,-z)
 		      tag_0, pole_periodic ? Region::id_to_tag((int3){-output_region.id.x,output_region.id.y,-output_region.id.z})
 		                           : Region::id_to_tag(-output_region.id),
@@ -2031,7 +2056,7 @@ HaloExchangeTask::pack()
     }
     acKernelPackData(stream, vba, input_regions[0].position, input_regions[0].dims,
                              msg->real_data, msg->single_data, msg->half_data,input_regions[0].memory.fields.data(),
-                             input_regions[0].memory.fields.size());
+                             input_regions[0].memory.fields.size(), comm_precision);
 }
 
 void
@@ -2091,7 +2116,7 @@ HaloExchangeTask::unpack()
     {
 	    acKernelUnpackData(stream, msg->real_data, msg->single_data, msg->half_data,output_region.position, output_region.dims,
 	                               vba, output_region.memory.fields.data(),
-			    		output_region.memory.fields.size(), pole_periodic);
+			    		output_region.memory.fields.size(), pole_periodic, comm_precision);
     }
 }
 
@@ -2184,7 +2209,7 @@ HaloExchangeTask::receiveHost()
     auto msg = recv_buffers.get_fresh_buffer();
     for(size_t i = 0; i < msg->counterpart_ranks.size(); ++i)
     {
-        ERRCHK_ALWAYS(MPI_Irecv(msg->real_data_pinned + i*msg->real_length, msg->real_length, AC_REAL_MPI_TYPE, msg->counterpart_ranks[i],
+        ERRCHK_ALWAYS(MPI_Irecv(msg->all_data_pinned + i*msg->all_bytes_per_process, msg->all_bytes_per_process, MPI_BYTE, msg->counterpart_ranks[i],
                   msg->tag + HALO_TAG_OFFSET + i*MAX_HALO_TAG, acGridMPIComm(), &msg->requests[i]) == MPI_SUCCESS);
     }
     msg->pinned = true;
@@ -2199,7 +2224,7 @@ HaloExchangeTask::sendHost()
 
     for(size_t i = 0; i < msg->counterpart_ranks.size(); ++i)
     {
-        ERRCHK_ALWAYS(MPI_Isend(msg->real_data_pinned, msg->real_length, AC_REAL_MPI_TYPE, msg->counterpart_ranks[i],
+        ERRCHK_ALWAYS(MPI_Isend(msg->all_data_pinned, msg->all_bytes, MPI_BYTE, msg->counterpart_ranks[i],
               msg->tag + HALO_TAG_OFFSET + i*MAX_HALO_TAG, acGridMPIComm(), &msg->requests[i]) == MPI_SUCCESS);
     }
 }

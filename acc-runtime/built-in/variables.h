@@ -322,6 +322,15 @@ int3 AC_multigpu_offset = (int3)
  */
 run_const bool AC_include_3d_halo_corners = false;
 /**
+ * Precision of the data sent in halo exchanges (universal for all fields).
+ * Fields stored in double are converted to float/half in the pack kernel and back to double in the unpack kernel,
+ * the computation itself stays in the storage precision. A field stored in lower precision than this is sent in its own precision.
+ * Not applied to shear-periodic and red-black exchanges, nor to the single-process kernel moves (no communication there,
+ * set AC_skip_single_gpu_optim to emulate). Read when the task graphs are built.
+ * NOTE: half precision overflows to inf above 65504 and has ~3 significant digits.
+ */
+run_const AcPrecision AC_halo_exchange_precision = AC_REAL_PRECISION;
+/**
  * Option to handle the single gpu case with the same code as the multi-GPU case.
  */
 run_const bool AC_skip_single_gpu_optim = false;
