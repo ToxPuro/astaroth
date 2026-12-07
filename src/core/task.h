@@ -328,6 +328,7 @@ typedef class HaloExchangeTask : public Task {
     bool shear_periodic;
     bool pole_periodic; //y halo across a pole, see AC_pole_periodic_y
     AcRedBlackState red_black;
+    AcPrecision comm_precision; //see AC_halo_exchange_precision, has to be declared before the buffers
     HaloMessageSwapChain recv_buffers;
     HaloMessageSwapChain send_buffers;
   public:

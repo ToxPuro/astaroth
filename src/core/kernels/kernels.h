@@ -41,14 +41,16 @@ AcResult acKernelPackData(const cudaStream_t stream, const VertexBufferArray vba
 			  AcRealPacked* packed,
 			  float* single_packed,
 			  __half* half_packed,
-			  const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs);
+			  const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs,
+			  const AcPrecision comm_precision = AC_REAL_PRECISION);
 
 AcResult acKernelUnpackData(const cudaStream_t stream, 
 			    const AcRealPacked* packed,
 			    const float* single_packed,
 			    const __half* half_packed,
                             const Volume vba_start, const Volume dims, VertexBufferArray vba,
-                           const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs, const bool reverse_y = false);
+                           const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs, const bool reverse_y = false,
+			   const AcPrecision comm_precision = AC_REAL_PRECISION);
 AcResult acKernelPackDataRB(const cudaStream_t stream, const VertexBufferArray vba,
                           const Volume vba_start, const Volume dims, AcRealPacked* packed,
 			  const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs,

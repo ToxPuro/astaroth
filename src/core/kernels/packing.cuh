@@ -51,6 +51,37 @@
 #endif //AC_CPU_BUILD
 
 #pragma once
+/*
+  Reduced-precision halo exchanges (AC_halo_exchange_precision, see built-in/variables.h):
+  a field is communicated in the lower of its storage precision and the requested
+  communication precision. The conversion happens only in the pack/unpack kernels,
+  all computation stays in the storage precision.
+*/
+static inline __device__ AcPrecision
+ac_comm_precision(const AcPrecision storage, const AcPrecision comm_precision)
+{
+	// AC_REAL_PRECISION < AC_SINGLE_PRECISION < AC_HALF_PRECISION
+	return storage > comm_precision ? storage : comm_precision;
+}
+static inline __device__ __half
+ac_float_to_half(const float x)
+{
+#if AC_CPU_BUILD
+	// __half is _Float16 in the CPU build (see astaroth_device_headers.h)
+	return (__half)x;
+#else
+	return __float2half_rn(x);
+#endif
+}
+static inline __device__ float
+ac_half_to_float(const __half x)
+{
+#if AC_CPU_BUILD
+	return (float)x;
+#else
+	return __half2float(x);
+#endif
+}
 struct GpuVtxBufHandles 
 {
 	//we pad by one in case there is no communicated fields
@@ -275,7 +306,8 @@ kernel_partial_pack_data_rb(const GpuVtxBufHandles in, const int3 vba_start, con
 
 static __global__ void
 kernel_partial_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const int3 dims,
-                         AcRealPacked* packed, float* single_packed, __half* half_packed, size_t num_vtxbufs)
+                         AcRealPacked* packed, float* single_packed, __half* half_packed, size_t num_vtxbufs,
+                 const AcPrecision comm_precision)
 
 {
     KERNEL_DIMS_PREFIX
@@ -310,16 +342,22 @@ kernel_partial_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const 
     {
 	const int j = in.field[i];
         const int unpacked_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_unpacked, j_unpacked, k_unpacked,VAL(vtxbuf_device_dims[j]));
-	if(vtxbuf_device_precision[j] == AC_SINGLE_PRECISION)
+	const AcPrecision storage = vtxbuf_device_precision[j];
+	const AcPrecision comm    = ac_comm_precision(storage,comm_precision);
+	if(comm == AC_SINGLE_PRECISION)
 	{
 		const int dst_idx = packed_idx + single_offset * vtxbuf_offset;
-        	single_packed[dst_idx] = ((float*)in.ptr[i])[unpacked_idx];
+        	single_packed[dst_idx] = storage == AC_SINGLE_PRECISION
+				       ? ((float*)in.ptr[i])[unpacked_idx]
+				       : (float)((AcReal*)in.ptr[i])[unpacked_idx];
 		single_offset++;
 	}
-	else if(vtxbuf_device_precision[j] == AC_HALF_PRECISION)
+	else if(comm == AC_HALF_PRECISION)
 	{
 		const int dst_idx = packed_idx + half_offset * vtxbuf_offset;
-        	half_packed[dst_idx] = ((__half*)in.ptr[i])[unpacked_idx];
+        	half_packed[dst_idx] = storage == AC_HALF_PRECISION   ? ((__half*)in.ptr[i])[unpacked_idx]
+				     : storage == AC_SINGLE_PRECISION ? ac_float_to_half(((float*)in.ptr[i])[unpacked_idx])
+				     :                                  ac_float_to_half((float)((AcReal*)in.ptr[i])[unpacked_idx]);
 		half_offset++;
 	}
 	else
@@ -493,7 +531,7 @@ kernel_partial_unpack_data_rb(GpuVtxBufHandles in, const AcReal* packed,const in
 
 static __global__ void
 kernel_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, const float* single_packed, const __half* half_packed, const int3 vba_start, const int3 dims,
-                           size_t num_vtxbufs, const bool reverse_y = false)
+                           size_t num_vtxbufs, const bool reverse_y, const AcPrecision comm_precision)
 {
     KERNEL_DIMS_PREFIX
     const int i_packed = threadIdx.x + blockIdx.x * blockDim.x;
@@ -527,14 +565,21 @@ kernel_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, const floa
      {
 	     const int j = in.field[i];
     	     const int unpacked_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_unpacked, j_unpacked, k_unpacked,VAL(vtxbuf_device_dims[j]));
-	     if(vtxbuf_device_precision[j] == AC_SINGLE_PRECISION)
+	     const AcPrecision storage = vtxbuf_device_precision[j];
+	     const AcPrecision comm    = ac_comm_precision(storage,comm_precision);
+	     if(comm == AC_SINGLE_PRECISION)
 	     {
-	        ((float*)in.ptr[i])[unpacked_idx] = single_packed[packed_idx + single_offset * vtxbuf_offset];
+		const float val = single_packed[packed_idx + single_offset * vtxbuf_offset];
+		if(storage == AC_SINGLE_PRECISION) ((float*)in.ptr[i])[unpacked_idx]  = val;
+		else                               ((AcReal*)in.ptr[i])[unpacked_idx] = (AcReal)val;
 		++single_offset;
 	     }
-	     else if(vtxbuf_device_precision[j] == AC_HALF_PRECISION)
+	     else if(comm == AC_HALF_PRECISION)
 	     {
-	        ((__half*)in.ptr[i])[unpacked_idx] = half_packed[packed_idx + half_offset * vtxbuf_offset];
+		const __half val = half_packed[packed_idx + half_offset * vtxbuf_offset];
+		if(storage == AC_HALF_PRECISION)        ((__half*)in.ptr[i])[unpacked_idx] = val;
+		else if(storage == AC_SINGLE_PRECISION) ((float*)in.ptr[i])[unpacked_idx]  = ac_half_to_float(val);
+		else                                    ((AcReal*)in.ptr[i])[unpacked_idx] = (AcReal)ac_half_to_float(val);
 		++half_offset;
 	     }
 	     else
@@ -593,11 +638,13 @@ acKernelPackData(const cudaStream_t stream, const VertexBufferArray vba,
 			AcRealPacked* packed,
 			float*  single_packed,
 			__half* half_packed,
-                        const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs)
+                        const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs,
+			const AcPrecision comm_precision)
 {
     (void)stream;
     //done to ensure performance backwards compatibility
-    if(num_vtxbufs == NUM_COMMUNICATED_FIELDS && (NUM_HALF_PRECISION_VTXBUF_HANDLES + NUM_SINGLE_PRECISION_VTXBUF_HANDLES) == 0)
+    if(num_vtxbufs == NUM_COMMUNICATED_FIELDS && (NUM_HALF_PRECISION_VTXBUF_HANDLES + NUM_SINGLE_PRECISION_VTXBUF_HANDLES) == 0
+       && comm_precision == AC_REAL_PRECISION)
 	    return acKernelPackDataFull(stream,vba,vba_start,dims,packed);
 
     catch_previous_errors_debug(AcKernel(0),"when packing data");
@@ -613,7 +660,7 @@ acKernelPackData(const cudaStream_t stream, const VertexBufferArray vba,
       gpu_handles.ptr[i] = vba.on_device.in[vtxbufs[i]];
     }
     KERNEL_LAUNCH(kernel_partial_pack_data,bpg,tpb,0,stream)(gpu_handles,to_int3(vba_start), to_int3(dims), packed, single_packed, half_packed,
-                                                      num_vtxbufs);
+                                                      num_vtxbufs, comm_precision);
     ERRCHK_CUDA_KERNEL();
 
     return AC_SUCCESS;
@@ -657,10 +704,12 @@ acKernelUnpackData(const cudaStream_t stream,
 			  const float* single_packed,
 			  const __half* half_packed,
                           const Volume vba_start, const Volume dims, VertexBufferArray vba,
-                          const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs, const bool reverse_y)
+                          const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs, const bool reverse_y,
+			  const AcPrecision comm_precision)
 {
     //done to ensure performance backwards compatibility
-    if(num_vtxbufs == NUM_COMMUNICATED_FIELDS && (NUM_HALF_PRECISION_FIELDS + NUM_SINGLE_PRECISION_FIELDS) == 0)
+    if(num_vtxbufs == NUM_COMMUNICATED_FIELDS && (NUM_HALF_PRECISION_FIELDS + NUM_SINGLE_PRECISION_FIELDS) == 0
+       && comm_precision == AC_REAL_PRECISION)
 	    return acKernelUnpackDataFull(stream,packed,vba_start,dims,vba,reverse_y);
     const dim3 tpb{32, 8, 1};
     [[maybe_unused]] const dim3 bpg{(unsigned int)ceil(dims.x / (double)tpb.x),
@@ -673,7 +722,7 @@ acKernelUnpackData(const cudaStream_t stream,
       gpu_handles.ptr[i] = vba.on_device.in[vtxbufs[i]];
     }
     KERNEL_LAUNCH(kernel_partial_unpack_data,bpg,tpb,0,stream)(gpu_handles,packed, single_packed, half_packed, to_int3(vba_start), to_int3(dims), 
-                                                        num_vtxbufs, reverse_y);
+                                                        num_vtxbufs, reverse_y, comm_precision);
     ERRCHK_CUDA_KERNEL();
     return AC_SUCCESS;
 }
