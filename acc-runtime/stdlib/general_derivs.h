@@ -2226,6 +2226,523 @@ derz_upwind_front(Field f)
 }
 
 #else
+#if STENCIL_ORDER == 12
+
+// 12th-order central differences (as Pencil Code's deriv_12th.f90)
+#define DER12_1_1 (23760.0/27720.0)
+#define DER12_1_2 (-7425.0/27720.0)
+#define DER12_1_3 (2200.0/27720.0)
+#define DER12_1_4 (-495.0/27720.0)
+#define DER12_1_5 (72.0/27720.0)
+#define DER12_1_6 (-5.0/27720.0)
+
+Stencil derx_stencil {
+	[0][0][-6] = -DER12_1_6,
+	[0][0][-5] = -DER12_1_5,
+	[0][0][-4] = -DER12_1_4,
+	[0][0][-3] = -DER12_1_3,
+	[0][0][-2] = -DER12_1_2,
+	[0][0][-1] = -DER12_1_1,
+	[0][0][ 1] =  DER12_1_1,
+	[0][0][ 2] =  DER12_1_2,
+	[0][0][ 3] =  DER12_1_3,
+	[0][0][ 4] =  DER12_1_4,
+	[0][0][ 5] =  DER12_1_5,
+	[0][0][ 6] =  DER12_1_6
+}
+
+Stencil dery_stencil {
+	[0][-6][0] = -DER12_1_6,
+	[0][-5][0] = -DER12_1_5,
+	[0][-4][0] = -DER12_1_4,
+	[0][-3][0] = -DER12_1_3,
+	[0][-2][0] = -DER12_1_2,
+	[0][-1][0] = -DER12_1_1,
+	[0][ 1][0] =  DER12_1_1,
+	[0][ 2][0] =  DER12_1_2,
+	[0][ 3][0] =  DER12_1_3,
+	[0][ 4][0] =  DER12_1_4,
+	[0][ 5][0] =  DER12_1_5,
+	[0][ 6][0] =  DER12_1_6
+}
+
+Stencil derz_stencil {
+	[-6][0][0] = -DER12_1_6,
+	[-5][0][0] = -DER12_1_5,
+	[-4][0][0] = -DER12_1_4,
+	[-3][0][0] = -DER12_1_3,
+	[-2][0][0] = -DER12_1_2,
+	[-1][0][0] = -DER12_1_1,
+	[ 1][0][0] =  DER12_1_1,
+	[ 2][0][0] =  DER12_1_2,
+	[ 3][0][0] =  DER12_1_3,
+	[ 4][0][0] =  DER12_1_4,
+	[ 5][0][0] =  DER12_1_5,
+	[ 6][0][0] =  DER12_1_6
+}
+
+#define DER12_2_0 (-2480478.0/831600.0)
+#define DER12_2_1 (1425600.0/831600.0)
+#define DER12_2_2 (-222750.0/831600.0)
+#define DER12_2_3 (44000.0/831600.0)
+#define DER12_2_4 (-7425.0/831600.0)
+#define DER12_2_5 (864.0/831600.0)
+#define DER12_2_6 (-50.0/831600.0)
+
+Stencil derxx_stencil {
+	[0][0][-6] =  DER12_2_6,
+	[0][0][-5] =  DER12_2_5,
+	[0][0][-4] =  DER12_2_4,
+	[0][0][-3] =  DER12_2_3,
+	[0][0][-2] =  DER12_2_2,
+	[0][0][-1] =  DER12_2_1,
+	[0][0][ 0] =  DER12_2_0,
+	[0][0][ 1] =  DER12_2_1,
+	[0][0][ 2] =  DER12_2_2,
+	[0][0][ 3] =  DER12_2_3,
+	[0][0][ 4] =  DER12_2_4,
+	[0][0][ 5] =  DER12_2_5,
+	[0][0][ 6] =  DER12_2_6
+}
+
+Stencil deryy_stencil {
+	[0][-6][0] =  DER12_2_6,
+	[0][-5][0] =  DER12_2_5,
+	[0][-4][0] =  DER12_2_4,
+	[0][-3][0] =  DER12_2_3,
+	[0][-2][0] =  DER12_2_2,
+	[0][-1][0] =  DER12_2_1,
+	[0][ 0][0] =  DER12_2_0,
+	[0][ 1][0] =  DER12_2_1,
+	[0][ 2][0] =  DER12_2_2,
+	[0][ 3][0] =  DER12_2_3,
+	[0][ 4][0] =  DER12_2_4,
+	[0][ 5][0] =  DER12_2_5,
+	[0][ 6][0] =  DER12_2_6
+}
+
+Stencil derzz_stencil {
+	[-6][0][0] =  DER12_2_6,
+	[-5][0][0] =  DER12_2_5,
+	[-4][0][0] =  DER12_2_4,
+	[-3][0][0] =  DER12_2_3,
+	[-2][0][0] =  DER12_2_2,
+	[-1][0][0] =  DER12_2_1,
+	[ 0][0][0] =  DER12_2_0,
+	[ 1][0][0] =  DER12_2_1,
+	[ 2][0][0] =  DER12_2_2,
+	[ 3][0][0] =  DER12_2_3,
+	[ 4][0][0] =  DER12_2_4,
+	[ 5][0][0] =  DER12_2_5,
+	[ 6][0][0] =  DER12_2_6
+}
+
+Stencil derxx_neighbours_stencil {
+	[0][0][-6] =  DER12_2_6,
+	[0][0][-5] =  DER12_2_5,
+	[0][0][-4] =  DER12_2_4,
+	[0][0][-3] =  DER12_2_3,
+	[0][0][-2] =  DER12_2_2,
+	[0][0][-1] =  DER12_2_1,
+	[0][0][ 1] =  DER12_2_1,
+	[0][0][ 2] =  DER12_2_2,
+	[0][0][ 3] =  DER12_2_3,
+	[0][0][ 4] =  DER12_2_4,
+	[0][0][ 5] =  DER12_2_5,
+	[0][0][ 6] =  DER12_2_6
+}
+
+Stencil deryy_neighbours_stencil {
+	[0][-6][0] =  DER12_2_6,
+	[0][-5][0] =  DER12_2_5,
+	[0][-4][0] =  DER12_2_4,
+	[0][-3][0] =  DER12_2_3,
+	[0][-2][0] =  DER12_2_2,
+	[0][-1][0] =  DER12_2_1,
+	[0][ 1][0] =  DER12_2_1,
+	[0][ 2][0] =  DER12_2_2,
+	[0][ 3][0] =  DER12_2_3,
+	[0][ 4][0] =  DER12_2_4,
+	[0][ 5][0] =  DER12_2_5,
+	[0][ 6][0] =  DER12_2_6
+}
+
+Stencil derzz_neighbours_stencil {
+	[-6][0][0] =  DER12_2_6,
+	[-5][0][0] =  DER12_2_5,
+	[-4][0][0] =  DER12_2_4,
+	[-3][0][0] =  DER12_2_3,
+	[-2][0][0] =  DER12_2_2,
+	[-1][0][0] =  DER12_2_1,
+	[ 1][0][0] =  DER12_2_1,
+	[ 2][0][0] =  DER12_2_2,
+	[ 3][0][0] =  DER12_2_3,
+	[ 4][0][0] =  DER12_2_4,
+	[ 5][0][0] =  DER12_2_5,
+	[ 6][0][0] =  DER12_2_6
+}
+
+#define DER12_X_1 (DER12_2_1)/4.0
+#define DER12_X_2 (DER12_2_2)/4.0
+#define DER12_X_3 (DER12_2_3)/4.0
+#define DER12_X_4 (DER12_2_4)/4.0
+#define DER12_X_5 (DER12_2_5)/4.0
+#define DER12_X_6 (DER12_2_6)/4.0
+
+Stencil derxy_stencil {
+	[ 0][-6][-6]  =  DER12_X_6,
+	[ 0][-5][-5]  =  DER12_X_5,
+	[ 0][-4][-4]  =  DER12_X_4,
+	[ 0][-3][-3]  =  DER12_X_3,
+	[ 0][-2][-2]  =  DER12_X_2,
+	[ 0][-1][-1]  =  DER12_X_1,
+	[ 0][ 1][ 1]  =  DER12_X_1,
+	[ 0][ 2][ 2]  =  DER12_X_2,
+	[ 0][ 3][ 3]  =  DER12_X_3,
+	[ 0][ 4][ 4]  =  DER12_X_4,
+	[ 0][ 5][ 5]  =  DER12_X_5,
+	[ 0][ 6][ 6]  =  DER12_X_6,
+	[ 0][ 6][-6]  = -DER12_X_6,
+	[ 0][ 5][-5]  = -DER12_X_5,
+	[ 0][ 4][-4]  = -DER12_X_4,
+	[ 0][ 3][-3]  = -DER12_X_3,
+	[ 0][ 2][-2]  = -DER12_X_2,
+	[ 0][ 1][-1]  = -DER12_X_1,
+	[ 0][-1][ 1]  = -DER12_X_1,
+	[ 0][-2][ 2]  = -DER12_X_2,
+	[ 0][-3][ 3]  = -DER12_X_3,
+	[ 0][-4][ 4]  = -DER12_X_4,
+	[ 0][-5][ 5]  = -DER12_X_5,
+	[ 0][-6][ 6]  = -DER12_X_6
+}
+
+Stencil derxz_stencil {
+	[-6][ 0][-6]  =  DER12_X_6,
+	[-5][ 0][-5]  =  DER12_X_5,
+	[-4][ 0][-4]  =  DER12_X_4,
+	[-3][ 0][-3]  =  DER12_X_3,
+	[-2][ 0][-2]  =  DER12_X_2,
+	[-1][ 0][-1]  =  DER12_X_1,
+	[ 1][ 0][ 1]  =  DER12_X_1,
+	[ 2][ 0][ 2]  =  DER12_X_2,
+	[ 3][ 0][ 3]  =  DER12_X_3,
+	[ 4][ 0][ 4]  =  DER12_X_4,
+	[ 5][ 0][ 5]  =  DER12_X_5,
+	[ 6][ 0][ 6]  =  DER12_X_6,
+	[ 6][ 0][-6]  = -DER12_X_6,
+	[ 5][ 0][-5]  = -DER12_X_5,
+	[ 4][ 0][-4]  = -DER12_X_4,
+	[ 3][ 0][-3]  = -DER12_X_3,
+	[ 2][ 0][-2]  = -DER12_X_2,
+	[ 1][ 0][-1]  = -DER12_X_1,
+	[-1][ 0][ 1]  = -DER12_X_1,
+	[-2][ 0][ 2]  = -DER12_X_2,
+	[-3][ 0][ 3]  = -DER12_X_3,
+	[-4][ 0][ 4]  = -DER12_X_4,
+	[-5][ 0][ 5]  = -DER12_X_5,
+	[-6][ 0][ 6]  = -DER12_X_6
+}
+
+Stencil deryz_stencil {
+	[-6][-6][ 0]  =  DER12_X_6,
+	[-5][-5][ 0]  =  DER12_X_5,
+	[-4][-4][ 0]  =  DER12_X_4,
+	[-3][-3][ 0]  =  DER12_X_3,
+	[-2][-2][ 0]  =  DER12_X_2,
+	[-1][-1][ 0]  =  DER12_X_1,
+	[ 1][ 1][ 0]  =  DER12_X_1,
+	[ 2][ 2][ 0]  =  DER12_X_2,
+	[ 3][ 3][ 0]  =  DER12_X_3,
+	[ 4][ 4][ 0]  =  DER12_X_4,
+	[ 5][ 5][ 0]  =  DER12_X_5,
+	[ 6][ 6][ 0]  =  DER12_X_6,
+	[ 6][-6][ 0]  = -DER12_X_6,
+	[ 5][-5][ 0]  = -DER12_X_5,
+	[ 4][-4][ 0]  = -DER12_X_4,
+	[ 3][-3][ 0]  = -DER12_X_3,
+	[ 2][-2][ 0]  = -DER12_X_2,
+	[ 1][-1][ 0]  = -DER12_X_1,
+	[-1][ 1][ 0]  = -DER12_X_1,
+	[-2][ 2][ 0]  = -DER12_X_2,
+	[-3][ 3][ 0]  = -DER12_X_3,
+	[-4][ 4][ 0]  = -DER12_X_4,
+	[-5][ 5][ 0]  = -DER12_X_5,
+	[-6][ 6][ 0]  = -DER12_X_6
+}
+
+derxy_non_diagonal_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"derxy_non_diagonal stencil not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+derxz_non_diagonal_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"derxz_non_diagonal stencil not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+deryz_non_diagonal_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"deryz_non_diagonal stencil not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der3x_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der3x not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der3y_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der3y not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der3z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der3z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der4x_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der4x not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der4y_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der4y not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der4z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der4z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+der4x2y_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der4x2y not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der2x2y_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der2x2y not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der2x2z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der2x2z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der2y2z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der2y2z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der4x2z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der4x2z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der4y2x_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der4y2x not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der4y2z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der4y2z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der4z2x_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der4z2x not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der4z2y_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der4z2y not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der5x_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der5x not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der5y_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der5y not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der5z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der5z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der5x1y_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der5x1y not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der5x1z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der5x1z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der5y1x_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der5y1x not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der5y1z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der5y1z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der5z1x_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der5z1x not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der5z1y_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der5z1y not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der6x_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der6x not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der6x_exp_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der6x_exp not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der6y_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der6y not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der6y_exp_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der6y_exp not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der6z_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der6z not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+der6z_exp_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"der6z_exp not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+derx_upwind_left(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"derx_upwind_left not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+derx_upwind_right(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"derx_upwind_right not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+dery_upwind_down(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"dery_upwind_down not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+dery_upwind_up(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"dery_upwind_up not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+derz_upwind_back(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"derz_upwind_back not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+derz_upwind_front(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"derz_upwind_front not implemented with Stencil order 12!\n");
+	return 0.0
+}
+
+#else
 
 #define DER2_3 (1. / 90.)
 #define DER2_2 (-3. / 20.)
@@ -3444,14 +3961,16 @@ Stencil derz_upwind_front
 #endif
 #endif
 #endif
+#endif
 
 /*
  Hooks for z stencils on a grid coarsened in z (Pencil Code's grid coarsening near
  the poles in spherical coordinates). A client defines before including this file:
    AC_COARSE_Z_POINT   bool expression: the current vertex is a point of a coarsened row
-   AC_COARSE_Z_IDX(k)  z index of the k-th (k=-3..3) neighbor in z of the current vertex
+   AC_COARSE_Z_IDX(k)  z index of the k-th (k=-NGHOST..NGHOST) neighbor in z of the current vertex
    AC_COARSE_Z_FAC     dz/dz_coarse (=1/coarsening factor) at the current vertex
- The coarse stencils are 6th-order (2nd-order for the _2nd variants) as on the CPU.
+ The coarse stencils are 6th-order, 12th-order for STENCIL_ORDER 12 (2nd-order for the _2nd variants),
+ as on the CPU.
 */
 #ifndef AC_COARSE_Z_POINT
 #define AC_COARSE_Z_POINT (false)
@@ -3466,16 +3985,43 @@ coarse_z_val(Field f, int k)
 }
 #define AC_COARSE_Z_VAL(f,k) coarse_z_val(f,k)
 
+#if defined(STENCIL_ORDER) && STENCIL_ORDER == 12
+coarse_derz_stencil(Field f)
+{
+	return (1./27720.)*( 23760.*(AC_COARSE_Z_VAL(f,1)-AC_COARSE_Z_VAL(f,-1))
+	                    - 7425.*(AC_COARSE_Z_VAL(f,2)-AC_COARSE_Z_VAL(f,-2))
+	                    + 2200.*(AC_COARSE_Z_VAL(f,3)-AC_COARSE_Z_VAL(f,-3))
+	                    -  495.*(AC_COARSE_Z_VAL(f,4)-AC_COARSE_Z_VAL(f,-4))
+	                    +   72.*(AC_COARSE_Z_VAL(f,5)-AC_COARSE_Z_VAL(f,-5))
+	                    -    5.*(AC_COARSE_Z_VAL(f,6)-AC_COARSE_Z_VAL(f,-6)))
+}
+#else
 coarse_derz_stencil(Field f)
 {
 	return (1./60.)*(  45.*(AC_COARSE_Z_VAL(f,1)-AC_COARSE_Z_VAL(f,-1))
 	                 -  9.*(AC_COARSE_Z_VAL(f,2)-AC_COARSE_Z_VAL(f,-2))
 	                 +     (AC_COARSE_Z_VAL(f,3)-AC_COARSE_Z_VAL(f,-3)))
 }
+#endif
 coarse_derz_2nd_stencil(Field f)
 {
 	return 0.5*(AC_COARSE_Z_VAL(f,1)-AC_COARSE_Z_VAL(f,-1))
 }
+#if defined(STENCIL_ORDER) && STENCIL_ORDER == 12
+coarse_derzz_neighbours_stencil(Field f)
+{
+	return (1./831600.)*( 1425600.*(AC_COARSE_Z_VAL(f,1)+AC_COARSE_Z_VAL(f,-1))
+	                     - 222750.*(AC_COARSE_Z_VAL(f,2)+AC_COARSE_Z_VAL(f,-2))
+	                     +  44000.*(AC_COARSE_Z_VAL(f,3)+AC_COARSE_Z_VAL(f,-3))
+	                     -   7425.*(AC_COARSE_Z_VAL(f,4)+AC_COARSE_Z_VAL(f,-4))
+	                     +    864.*(AC_COARSE_Z_VAL(f,5)+AC_COARSE_Z_VAL(f,-5))
+	                     -     50.*(AC_COARSE_Z_VAL(f,6)+AC_COARSE_Z_VAL(f,-6)))
+}
+coarse_derzz_stencil(Field f)
+{
+	return coarse_derzz_neighbours_stencil(f) - (2480478./831600.)*AC_COARSE_Z_VAL(f,0)
+}
+#else
 coarse_derzz_neighbours_stencil(Field f)
 {
 	return (1./180.)*( 270.*(AC_COARSE_Z_VAL(f,1)+AC_COARSE_Z_VAL(f,-1))
@@ -3486,6 +4032,7 @@ coarse_derzz_stencil(Field f)
 {
 	return coarse_derzz_neighbours_stencil(f) - (490./180.)*AC_COARSE_Z_VAL(f,0)
 }
+#endif
 coarse_derzz_2nd_neighbours_stencil(Field f)
 {
 	return AC_COARSE_Z_VAL(f,1)+AC_COARSE_Z_VAL(f,-1)
