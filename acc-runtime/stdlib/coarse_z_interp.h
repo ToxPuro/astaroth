@@ -9,7 +9,7 @@
                               eliminated in runs without coarsening
    AC_COARSE_Z_SKIP_POINT     bool expression: the current vertex is a point of a coarsened row which
                               does not belong to the coarse grid (it is interpolated)
-   AC_COARSE_Z_IPOL_IDX(k)    z index of the k-th (k=0..5) interpolation point of the current vertex
+   AC_COARSE_Z_IPOL_IDX(k)    z index of the k-th (k=0..2*NGHOST-1) interpolation point of the current vertex
    AC_COARSE_Z_IPOL_W(k)      weight of the k-th interpolation point
  The indices and weights need to be valid (e.g. weight 0) also where AC_COARSE_Z_SKIP_POINT is false.
 
@@ -27,7 +27,7 @@
 elemental coarse_z_interp_field(Field f, bool skip)
 {
 	res = 0.0
-	for k in 0:6
+	for k in 0:2*NGHOST
 	{
 		//index computed separately: nested array accesses in a field index are not allowed
 		const int iz = AC_COARSE_Z_IPOL_IDX(k)
