@@ -1,5 +1,6 @@
 /**
- * This file implements low-storage RK integrators from orders from 1 to 3
+ * This file implements low-storage RK integrators from orders from 1 to 3, the 5-stage 4th-order
+ * low-storage scheme of Carpenter & Kennedy (AC_rk_order 5), the 13-stage YRK135 of Yan (AC_rk_order 13),
  * and Runge-Kutta-Fehlberg integrator with 4th order accuracy and 5th order error estimate.
  * The difference of this file compared to the normal one is that to use this correctly 
  * kernel monomorphization and runtime-compilation is almost a necessity since we have conditionals depending on the substep number and on the chosen accuracy.
@@ -13,6 +14,30 @@ const real rk2_beta  = [1.0/2.0,   1.0]
 
 const real rk3_alpha =[ 0.,   -5./9.,   -153./128. ]
 const real rk3_beta  =[ 1./3., 15./ 16., 8./15.    ]
+
+// AC_rk_order 5: 5-stage, 4th-order low-storage (2N) Runge-Kutta scheme of Carpenter & Kennedy (1994),
+// as Pencil Code's itorder=5 (timestep.f90)
+const real rk5_alpha =[ 0.,
+                        -567301805773./1357537059087.,
+                       -2404267990393./2016746695238.,
+                       -3550918686646./2091501179385.,
+                       -1275806237668./842570457699. ]
+const real rk5_beta  =[ 1432997174477./9575080441755.,
+                        5161836677717./13612068292357.,
+                        1720146321549./2090206949498.,
+                        3134564353537./4481467310338.,
+                        2277821191437./14882151754819. ]
+
+// AC_rk_order 13: YRK135, 13-stage 2N low-storage scheme of Yan (2017, Chin. J. Chem. Phys. 30, 277),
+// 5th order in general, 8th order for linear autonomous problems (Pencil Code's itorder=13)
+const real rk13_alpha =[ 0.,
+        -0.33672143119427413, -1.2018205782908164, -2.6261919625495068, -1.5418507843260567,
+        -0.2845614242371758, -0.1700096844304301, -1.0839412680446804, -11.61787957751822,
+        -4.5205208057464192, -35.86177355832474, -0.000021340899996007288, -0.066311516687861348 ]
+const real rk13_beta  =[ 0.069632640247059393, 0.088918462778092020, 1.0461490123426779, 0.42761794305080487,
+        0.20975844551667144, -0.11457151862012136, -0.01392019988507068, 4.0330655626956709,
+        0.35106846752457162, -0.16066651367556576, -0.0058633163225038929, 0.077296133865151863,
+        0.054301254676908338 ]
 
 run_const int AC_rk_order = 3
 
@@ -215,6 +240,104 @@ rk3_intermediate(real3 w,real3 roc,int step_num,real dt){
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
 
+/*--------------------------------------------------------------------------------------------------------------------------*/
+// AC_rk_order 5 (2N scheme, same structure as rk3: w = alpha*w + dt*roc, f = f + beta*w)
+rk5_intermediate(Field f, real roc, int step_num, real dt) {
+    if(AC_rk_cumulative_df)
+    {
+	    return roc
+    }
+    previous_value = step_num > 0 ? previous(f) : 0.0;
+    return rk5_alpha[step_num] * previous_value + roc * dt
+}
+rk5_intermediate(Field3 f, real3 roc, int step_num, real dt)
+{
+  return real3( rk5_intermediate(f.x,roc.x,step_num,dt),
+                rk5_intermediate(f.y,roc.y,step_num,dt),
+                rk5_intermediate(f.z,roc.z,step_num,dt)
+              )
+}
+rk5_final(Field f,int step_num, real dt) {
+    if(AC_rk_cumulative_df)
+    {
+    	return previous(f) + dt*rk5_beta[step_num] * value(f)
+    }
+    return previous(f) + rk5_beta[step_num] * value(f)
+}
+rk5_final(Field3 f, int step_num,real dt){
+  return real3( rk5_final(f.x,step_num,dt),
+                rk5_final(f.y,step_num,dt),
+                rk5_final(f.z,step_num,dt)
+              )
+}
+rk5_final(real f, real w, int step_num, real dt) {
+    if(AC_rk_cumulative_df)
+    {
+    	return f + dt*rk5_beta[step_num] * w
+    }
+    return f + rk5_beta[step_num] * w
+}
+rk5_final(real3 f,real3 w,int step_num, real dt){
+  return real3( rk5_final(f.x,w.x,step_num,dt),
+                rk5_final(f.y,w.y,step_num,dt),
+                rk5_final(f.z,w.z,step_num,dt)
+              )
+}
+rk5_intermediate_split_first(Field f, int step_num)
+{
+    previous_value = step_num > 0 ? previous(f) : 0.0;
+    return rk5_alpha[step_num] * previous_value
+}
+
+/*--------------------------------------------------------------------------------------------------------------------------*/
+// AC_rk_order 13 (2N scheme, same structure as rk3: w = alpha*w + dt*roc, f = f + beta*w)
+rk13_intermediate(Field f, real roc, int step_num, real dt) {
+    if(AC_rk_cumulative_df)
+    {
+	    return roc
+    }
+    previous_value = step_num > 0 ? previous(f) : 0.0;
+    return rk13_alpha[step_num] * previous_value + roc * dt
+}
+rk13_intermediate(Field3 f, real3 roc, int step_num, real dt)
+{
+  return real3( rk13_intermediate(f.x,roc.x,step_num,dt),
+                rk13_intermediate(f.y,roc.y,step_num,dt),
+                rk13_intermediate(f.z,roc.z,step_num,dt)
+              )
+}
+rk13_final(Field f,int step_num, real dt) {
+    if(AC_rk_cumulative_df)
+    {
+    	return previous(f) + dt*rk13_beta[step_num] * value(f)
+    }
+    return previous(f) + rk13_beta[step_num] * value(f)
+}
+rk13_final(Field3 f, int step_num,real dt){
+  return real3( rk13_final(f.x,step_num,dt),
+                rk13_final(f.y,step_num,dt),
+                rk13_final(f.z,step_num,dt)
+              )
+}
+rk13_final(real f, real w, int step_num, real dt) {
+    if(AC_rk_cumulative_df)
+    {
+    	return f + dt*rk13_beta[step_num] * w
+    }
+    return f + rk13_beta[step_num] * w
+}
+rk13_final(real3 f,real3 w,int step_num, real dt){
+  return real3( rk13_final(f.x,w.x,step_num,dt),
+                rk13_final(f.y,w.y,step_num,dt),
+                rk13_final(f.z,w.z,step_num,dt)
+              )
+}
+rk13_intermediate_split_first(Field f, int step_num)
+{
+    previous_value = step_num > 0 ? previous(f) : 0.0;
+    return rk13_alpha[step_num] * previous_value
+}
+
 const real rkf4_beta_coeffs = [1153189308089./22510343858157.,
                 1772645290293./4653164025191.,
                -1672844663538./4480602732383.,
@@ -392,6 +515,10 @@ rk_intermediate_split_first(Field f, int step_num)
 		return rk2_intermediate_split_first(f,step_num)
 	else if(AC_rk_order == 3)
 		return rk3_intermediate_split_first(f,step_num)
+	else if(AC_rk_order == 5)
+		return rk5_intermediate_split_first(f,step_num)
+	else if(AC_rk_order == 13)
+		return rk13_intermediate_split_first(f,step_num)
 	else
 		return 0.0;
 }
@@ -427,8 +554,15 @@ rk_intermediate(Field f, real df_in, int step_num, real dt)
 		return rk2_intermediate(f,df,step_num,dt)
 	else if(AC_rk_order == 3)
 		return rk3_intermediate(f,df,step_num,dt)
+	else if(AC_rk_order == 5)
+		return rk5_intermediate(f,df,step_num,dt)
+	else if(AC_rk_order == 13)
+		return rk13_intermediate(f,df,step_num,dt)
 	else
+	{
+		fatal_error_message(true,"rk_intermediate: AC_rk_order not supported (1, 2, 3, 5 or 13)\n");
 		return 0.0;
+	}
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
 rk_intermediate(Field3 f, real3 df, int step_num, real dt)
@@ -448,6 +582,10 @@ rk_final(Field f, int step_num, real dt)
 		return rk2_final(f,step_num,dt)
 	else if(AC_rk_order == 3)
 		return rk3_final(f,step_num,dt)
+	else if(AC_rk_order == 5)
+		return rk5_final(f,step_num,dt)
+	else if(AC_rk_order == 13)
+		return rk13_final(f,step_num,dt)
 	else 
 		return 0.0;
 }
@@ -460,6 +598,10 @@ rk_final(Field f, real w, int step_num,real dt)
 		return rk2_final(f,w,step_num,dt)
 	else if(AC_rk_order == 3)
 		return rk3_final(f,w,step_num,dt)
+	else if(AC_rk_order == 5)
+		return rk5_final(f,w,step_num,dt)
+	else if(AC_rk_order == 13)
+		return rk13_final(f,w,step_num,dt)
 	else 
 		return 0.0;
 }
@@ -472,6 +614,10 @@ rk_final(Field3 f, int step_num,real dt)
 		return rk2_final(f,step_num,dt)
 	else if(AC_rk_order == 3)
 		return rk3_final(f,step_num,dt)
+	else if(AC_rk_order == 5)
+		return rk5_final(f,step_num,dt)
+	else if(AC_rk_order == 13)
+		return rk13_final(f,step_num,dt)
 	else 
 		return real3(0.0,0.0,0.0);
 }
@@ -484,6 +630,10 @@ rk_final(Field3 f, real3 w, int step_num,real dt)
 		return rk2_final(f,w,step_num,dt)
 	else if(AC_rk_order == 3)
 		return rk3_final(f,w,step_num,dt)
+	else if(AC_rk_order == 5)
+		return rk5_final(f,w,step_num,dt)
+	else if(AC_rk_order == 13)
+		return rk13_final(f,w,step_num,dt)
 	else 
 		return real3(0.0,0.0,0.0);
 }
@@ -527,6 +677,14 @@ rk_alpha(int substep)
 	{
 	  return rk2_alpha[substep] 
 	}
+	else if(AC_rk_order == 5)
+	{
+	  return rk5_alpha[substep] 
+	}
+	else if(AC_rk_order == 13)
+	{
+	  return rk13_alpha[substep] 
+	}
 	return rk3_alpha[substep] 
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
@@ -539,6 +697,14 @@ rk_beta(int substep)
 	else if(AC_rk_order == 2)
 	{
 	  return rk2_beta[substep] 
+	}
+	else if(AC_rk_order == 5)
+	{
+	  return rk5_beta[substep] 
+	}
+	else if(AC_rk_order == 13)
+	{
+	  return rk13_beta[substep] 
 	}
 	return rk3_beta[substep] 
 }
