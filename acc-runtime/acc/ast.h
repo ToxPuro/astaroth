@@ -48,6 +48,8 @@ static unsigned long
 #define BUFFER_SIZE (4096)
 #define FATAL_ERROR_MESSAGE "\nFATAL AC ERROR: "
 #define KERNEL_PREFIX "__global__ void \n#if MAX_THREADS_PER_BLOCK\n__launch_bounds__(MAX_THREADS_PER_BLOCK)\n#endif\n"
+//TP: suffix of the kernel variants taking DeviceVertexBufferArrayContiguous (generated in split_user_kernels)
+#define CONTIGUOUS_KERNEL_SUFFIX "_contiguous"
 static const char*
 fatal(const char* format, ...)
 {

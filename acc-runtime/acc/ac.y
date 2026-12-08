@@ -1151,6 +1151,65 @@ free_kernel_constants(kernel_constants_info* info)
 	free(info->stack);
 }
 
+//TP: generates the contiguous variant (taking DeviceVertexBufferArrayContiguous) of the kernel in [start,end).
+//    The kernel header
+//        KERNEL_PREFIX KERNEL_foo(const int3 start, const int3 end, DeviceVertexBufferArray vba){body}
+//    is turned into (if AC_CONTIGUOUS_KERNELS, else the original header is kept as is)
+//        template <typename AcVbaT> static __device__ __forceinline__ void KERNEL_foo_ac_body(..., const AcVbaT& vba);
+//        KERNEL_PREFIX KERNEL_foo(..., DeviceVertexBufferArray vba){KERNEL_foo_ac_body(start,end,vba);}
+//        KERNEL_PREFIX KERNEL_foo_contiguous(..., DeviceVertexBufferArrayContiguous vba){KERNEL_foo_ac_body(start,end,vba);}
+//        template <typename AcVbaT> static __device__ __forceinline__ void KERNEL_foo_ac_body(..., const AcVbaT& vba){body}
+//    The body does not need to change since vba.in[f] / vba.out[f] work for both VBA types
+//    (AcContiguousFieldPointers has operator[]).
+//    Writes everything up to the opening brace of the body to stream and returns the position of the brace,
+//    or writes nothing and returns start if the header does not have the expected form.
+static const char*
+write_kernel_header_with_contiguous_variant(FILE* stream, const char* start, const char* end)
+{
+  const size_t prefix_len = strlen(KERNEL_PREFIX);
+  if ((size_t)(end - start) <= prefix_len || strncmp(start, KERNEL_PREFIX, prefix_len)) return start;
+  const char* name_begin = start + prefix_len;
+  const char* name_end   = name_begin;
+  while (name_end < end && (isalnum((unsigned char)*name_end) || *name_end == '_')) ++name_end;
+  if (name_end == name_begin || name_end >= end || *name_end != '(') return start;
+  const char* params_end = memchr(name_end, ')', end - name_end);
+  if (!params_end) return start;
+  //TP: the param list has to be exactly the default one since the wrappers forward start, end and vba
+  const char* expected_params[] = {"const int3 start", "const int3 end", "DeviceVertexBufferArray vba"};
+  const char* p = name_end + 1;
+  for (size_t i = 0; i < sizeof(expected_params)/sizeof(expected_params[0]); ++i) {
+    while (p < params_end && isspace((unsigned char)*p)) ++p;
+    const size_t len = strlen(expected_params[i]);
+    if ((size_t)(params_end - p) < len || strncmp(p, expected_params[i], len)) return start;
+    p += len;
+    while (p < params_end && isspace((unsigned char)*p)) ++p;
+    if (i + 1 < sizeof(expected_params)/sizeof(expected_params[0])) {
+      if (p >= params_end || *p != ',') return start;
+      ++p;
+    }
+  }
+  if (p != params_end) return start;
+  const char* brace = params_end + 1;
+  while (brace < end && isspace((unsigned char)*brace)) ++brace;
+  if (brace >= end || *brace != '{') return start;
+
+  const int name_len = (int)(name_end - name_begin);
+  const char* body_params = "(const int3 start, const int3 end, const AcVbaT& vba)";
+  fprintf(stream, "#if AC_CONTIGUOUS_KERNELS\n");
+  fprintf(stream, "template <typename AcVbaT> static __device__ __forceinline__ void %.*s_ac_body%s;\n",
+          name_len, name_begin, body_params);
+  fprintf(stream, "%s%.*s(const int3 start, const int3 end, DeviceVertexBufferArray vba)"
+                  "{%.*s_ac_body(start,end,vba);}\n",
+          KERNEL_PREFIX, name_len, name_begin, name_len, name_begin);
+  fprintf(stream, "%s%.*s" CONTIGUOUS_KERNEL_SUFFIX "(const int3 start, const int3 end, DeviceVertexBufferArrayContiguous vba)"
+                  "{%.*s_ac_body(start,end,vba);}\n",
+          KERNEL_PREFIX, name_len, name_begin, name_len, name_begin);
+  fprintf(stream, "template <typename AcVbaT> static __device__ __forceinline__ void %.*s_ac_body%s\n",
+          name_len, name_begin, body_params);
+  fprintf(stream, "#else\n%.*s\n#endif\n", (int)(brace - start), start);
+  return brace;
+}
+
 static void
 split_user_kernels(int num_output_kernel_files)
 {
@@ -1247,10 +1306,14 @@ split_user_kernels(int num_output_kernel_files)
     const char backup = *kernel_end;
     *kernel_end = '\0';
 
+    const char* body_start = write_kernel_header_with_contiguous_variant(stream, kernel_starts[k], kernel_end);
+    if (body_start == kernel_starts[k])
+      fprintf(stderr, "AC WARNING: could not generate the contiguous variant of the kernel starting with: %.120s\n", kernel_starts[k]);
+
     if (prune_constants)
-      write_kernel_with_needed_constants(stream, &constants_info, kernel_starts[k], kernel_end);
+      write_kernel_with_needed_constants(stream, &constants_info, body_start, kernel_end);
     else
-      fprintf(stream, "%s\n", kernel_starts[k]);
+      fprintf(stream, "%s\n", body_start);
     *kernel_end = backup;
 
     fclose(stream);
