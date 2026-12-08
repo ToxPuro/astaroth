@@ -192,6 +192,43 @@ typedef struct {
     int3 block_factor;
 } DeviceVertexBufferArray;
 
+#ifdef __cplusplus
+// Byte offset between consecutive fields in AcContiguousFieldPointers:
+// AC_mlocal.x*AC_mlocal.y*AC_mlocal.z*sizeof(AcReal). Defined in user_kernel.h (needs the device mesh info).
+template <typename T>
+static __device__ __forceinline__ long long ac_default_field_stride_bytes(const T field);
+#endif
+
+// Field pointers of a buffer side (in or out) for fields that all have the default dimensions (AC_mlocal)
+// and precision (AcReal) and that are laid out back to back: the pointer of field f is
+// base + f*AC_mlocal.x*AC_mlocal.y*AC_mlocal.z*sizeof(AcReal).
+// Lets the contiguous kernel variants pass a single pointer instead of NUM_VTXBUF_HANDLES pointers.
+// vba.in[f] / vba.out[f] keep working in the generated kernels through operator[].
+typedef struct {
+    void* base;
+#ifdef __cplusplus
+    template <typename T>
+    __device__ __forceinline__ void*
+    operator[](const T field) const
+    {
+        return (void*)((char*)base + (long long)(field) * ac_default_field_stride_bytes(field));
+    }
+#endif
+} AcContiguousFieldPointers;
+
+// Same as DeviceVertexBufferArray but with the in/out field pointer arrays
+// replaced by AcContiguousFieldPointers. Passed to the *_contiguous kernel variants
+// when all fields used by the kernel are of the default size and contiguous in memory (see acLaunchKernelBase).
+typedef struct {
+    AcContiguousFieldPointers in;
+    AcContiguousFieldPointers out;
+    AcComplex* complex_in[NUM_COMPLEX_FIELDS+1];
+    acKernelInputParams kernel_input_params;
+    int reduce_offset;
+    ProfileBufferArray profiles;
+    int3 block_factor;
+} DeviceVertexBufferArrayContiguous;
+
 typedef struct {
   	AcReduceOp reals[NUM_REAL_SCRATCHPADS+1];	
   	AcReduceOp ints[NUM_INT_OUTPUTS+1];	
@@ -237,6 +274,11 @@ typedef struct {
 
     AcScratchpadStates* scratchpad_states;
     AcReduceBuffer profile_reduce_buffers[NUM_PROFILES+1];
+
+    // If true (default) acLaunchKernelBase launches the contiguous variant of a kernel
+    // (smaller kernel parameter list) when all the fields the kernel uses are of the default
+    // size (AC_mlocal, AcReal) and contiguous in memory. Only has an effect if built with AC_CONTIGUOUS_KERNELS=1.
+    bool use_contiguous_kernels;
 
 } VertexBufferArray;
 

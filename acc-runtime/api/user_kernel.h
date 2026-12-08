@@ -46,6 +46,14 @@ extern __device__ AcReal stencils[NUM_STENCILS][STENCIL_DEPTH][STENCIL_HEIGHT][S
 #define d_multigpu_offset (d_mesh_info.int3_params[AC_multigpu_offset])
 
 #include "dconst_decl.h"
+
+// See AcContiguousFieldPointers in acc_runtime.h
+template <typename T>
+static __device__ __forceinline__ long long
+ac_default_field_stride_bytes(const T)
+{
+  return (long long)VAL(AC_mlocal_products).xyz * (long long)sizeof(AcReal);
+}
 #include "get_address.h"
 #include "reduce_helpers_decls.h"
 #include "output_value_decl.h"

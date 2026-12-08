@@ -524,6 +524,105 @@ acRuntimeInit(const AcMeshInfo config)
   return AC_SUCCESS;
 }
 
+#if AC_CONTIGUOUS_KERNELS
+#include "kernel_input_param_str.h"
+
+// Which fields a kernel accesses through vba.in / vba.out.
+// Conservative: if not known exactly all fields are marked as accessed.
+typedef struct {
+  bool in[NUM_VTXBUF_HANDLES+1];
+  bool out[NUM_VTXBUF_HANDLES+1];
+} AcKernelFieldAccesses;
+
+static std::vector<AcKernelFieldAccesses>
+compute_kernel_field_accesses()
+{
+  std::vector<AcKernelFieldAccesses> accesses(NUM_KERNELS+1);
+  for (int k = 0; k < NUM_KERNELS; ++k)
+  {
+    const AcKernel kernel = (AcKernel)k;
+    // The static access info comes from the analysis that runs the kernels with zeroed input params.
+    // If the kernel takes fields as input params (e.g. boundconds) the accessed fields are only known at run time
+    // and raytracing kernels access the fields along rays, so for those all fields are assumed to be accessed.
+    const bool all_fields =
+           !has_mem_access_info
+        || (size_t)k >= AC_SIZE(kernel_input_param_strs)
+        || strstr(kernel_input_param_strs[k], "Field") != NULL
+        || is_raytracing_kernel(kernel);
+    for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
+    {
+      if (all_fields)
+      {
+        accesses[k].in[f]  = true;
+        accesses[k].out[f] = true;
+        continue;
+      }
+      bool read = false;
+      for (int s = 0; s < NUM_STENCILS; ++s) read |= stencils_accessed[k][f][s] != 0;
+      const bool previous = previous_accessed[k][f] != 0; // reads vba.out
+      const bool written  = write_called[k][f] != 0;      // writes vba.out (or vba.in when writing to the input)
+      accesses[k].in[f]  = read || previous || written;
+      accesses[k].out[f] = previous || written;
+    }
+  }
+  return accesses;
+}
+
+static const AcKernelFieldAccesses*
+get_kernel_field_accesses()
+{
+  // Computed once (thread-safe initialization of the function-local static)
+  static const std::vector<AcKernelFieldAccesses> accesses = compute_kernel_field_accesses();
+  return accesses.data();
+}
+
+// Checks whether all accessed fields are of the default size (AC_mlocal, AcReal) and their pointers are of the form
+// base + field*default_field_bytes, i.e. what AcContiguousFieldPointers assumes.
+// Fields that are not accessed are not checked (gaps are allowed).
+static bool
+get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], const bool accessed[], AcContiguousFieldPointers* res)
+{
+  const AcMeshDims& dims = vba.computational_dims;
+  const size_t default_count = (size_t)dims.m1.x*(size_t)dims.m1.y*(size_t)dims.m1.z;
+  const intptr_t stride      = (intptr_t)(default_count*sizeof(AcReal));
+  intptr_t base = 0;
+  bool base_known = false;
+  for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
+  {
+    if (!accessed[f]) continue;
+    if (ptrs[f] == NULL) return false;
+    if (vba.counts[f] != default_count) return false;
+    if (vtxbuf_precision[f] == AC_SINGLE_PRECISION || vtxbuf_precision[f] == AC_HALF_PRECISION) return false;
+    const intptr_t field_base = (intptr_t)ptrs[f] - (intptr_t)f*stride;
+    if (!base_known)
+    {
+      base = field_base;
+      base_known = true;
+    }
+    else if (field_base != base) return false;
+  }
+  // base stays NULL if the kernel does not access any field on this side
+  res->base = (void*)base;
+  return true;
+}
+
+// Returns true and fills dst if all fields accessed by the kernel are of the default size and contiguous in memory,
+// in which case the contiguous variant of the kernel can be launched.
+static bool
+get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVertexBufferArrayContiguous* dst)
+{
+  const AcKernelFieldAccesses& accesses = get_kernel_field_accesses()[kernel];
+  if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  &dst->in))  return false;
+  if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, &dst->out)) return false;
+  memcpy(dst->complex_in, vba.on_device.complex_in, sizeof(dst->complex_in));
+  dst->kernel_input_params = vba.on_device.kernel_input_params;
+  dst->reduce_offset       = vba.on_device.reduce_offset;
+  dst->profiles            = vba.on_device.profiles;
+  dst->block_factor        = vba.on_device.block_factor;
+  return true;
+}
+#endif
+
 AcResult
 acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const dim3 bpg, const dim3 tpb, const size_t smem, const cudaStream_t stream, bool perform_error_check)
 {
@@ -531,14 +630,34 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
   {
   	catch_previous_errors_debug(kernel,"launching kernel");
   }
+#if AC_CONTIGUOUS_KERNELS
+  DeviceVertexBufferArrayContiguous contiguous_vba;
+  const bool contiguous = vba.use_contiguous_kernels && get_contiguous_vba(kernel, vba, &contiguous_vba);
+#else
+  const bool contiguous = false;
+#endif
   if (is_coop_raytracing_kernel(kernel) && acSupportsCooperativeLaunches())
   {
+#if AC_CONTIGUOUS_KERNELS
+	if (contiguous)
+	{
+		void* args[] = {(void*)&start,(void*)&end,(void*)&contiguous_vba};
+		ERRCHK_CUDA(acLaunchCooperativeKernel((void*)kernels_contiguous[kernel],bpg,tpb,args,smem,stream));
+		return AC_SUCCESS;
+	}
+#endif
 	void* args[] = {(void*)&start,(void*)&end,(void*)&vba.on_device};
 	ERRCHK_CUDA(acLaunchCooperativeKernel((void*)kernels[kernel],bpg,tpb,args,smem,stream));
   }
   else
   {
-  	KERNEL_VBA_LAUNCH(kernels[kernel],bpg,tpb,smem,stream)(start,end,vba.on_device);
+#if AC_CONTIGUOUS_KERNELS
+	if (contiguous)
+		KERNEL_VBA_LAUNCH(kernels_contiguous[kernel],bpg,tpb,smem,stream)(start,end,contiguous_vba);
+	else
+#endif
+  		KERNEL_VBA_LAUNCH(kernels[kernel],bpg,tpb,smem,stream)(start,end,vba.on_device);
+	(void)contiguous;
 	if (perform_error_check)
 	{
   		ERRCHK_CUDA_KERNEL();

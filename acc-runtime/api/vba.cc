@@ -268,6 +268,7 @@ VertexBufferArray
 acVBACreate(const AcMeshInfo config)
 {
   VertexBufferArray vba;
+  vba.use_contiguous_kernels = true;
   vba.on_device.block_factor = config[AC_thread_block_loop_factors];
 
   vba.computational_dims = acGetMeshDims(config);
