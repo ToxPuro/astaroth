@@ -4049,6 +4049,99 @@ coarse_der6z_stencil(Field f)
 	        +    (AC_COARSE_Z_VAL(f,3)+AC_COARSE_Z_VAL(f,-3))
 }
 
+/*
+ Mixed derivatives on the coarsened grid (as derij in Pencil Code's deriv.f90, deriv_12th.f90).
+ A client may define in addition:
+   AC_COARSE_Z_CROSS_ROW  bool expression: the current row is coarsened or within NGHOST rows of a coarsened
+                          one; then deryz uses the z indices AC_COARSE_Z_IDX(k) of the current row also in
+                          the rows y+-j, which hence have to be valid there (for non-coarsened rows the plain
+                          z neighbors). The values at these indices in the rows y+-j have to be those at the
+                          z positions of the current row's (coarse-)grid points, which holds if the indices
+                          refer to the interior (e.g. periodically remapped for a single process in z).
+ derxz at the coarse-grid points uses the coarse z stencil of the current row. The coarse variants exist
+ for STENCIL_ORDER 6 and 12: in the coarsened rows the product of first-derivative stencils, in the
+ neighboring rows the bidiagonal or the product scheme (AC_bidiagonal_derij).
+*/
+#ifndef AC_COARSE_Z_CROSS_ROW
+#define AC_COARSE_Z_CROSS_ROW (false)
+#endif
+#if defined(STENCIL_ORDER) && (STENCIL_ORDER == 6 || STENCIL_ORDER == 12)
+#define AC_HAS_COARSE_CROSS (true)
+#if STENCIL_ORDER == 12
+const real coarse_cross_d1 = [ 23760.0/27720.0, -7425.0/27720.0, 2200.0/27720.0, -495.0/27720.0, 72.0/27720.0, -5.0/27720.0 ]
+const real coarse_cross_bd = [ 0.25*1425600.0/831600.0, -0.25*222750.0/831600.0, 0.25*44000.0/831600.0,
+                               -0.25*7425.0/831600.0, 0.25*864.0/831600.0, -0.25*50.0/831600.0 ]
+#else
+const real coarse_cross_d1 = [ 45.0/60.0, -9.0/60.0, 1.0/60.0 ]
+const real coarse_cross_bd = [ 270.0/720.0, -27.0/720.0, 2.0/720.0 ]
+#endif
+//The index is computed separately: nested array accesses in a field index are not allowed
+coarse_yz_val(Field f, int j, int k)
+{
+	const int coarse_iz = AC_COARSE_Z_IDX(k)
+	return f[vertexIdx.x][vertexIdx.y+j][coarse_iz]
+}
+coarse_xz_val(Field f, int i, int k)
+{
+	const int coarse_iz = AC_COARSE_Z_IDX(k)
+	return f[vertexIdx.x+i][vertexIdx.y][coarse_iz]
+}
+coarse_deryz_stencil(Field f)
+{
+	res = 0.0
+	if (AC_COARSE_Z_POINT || !AC_bidiagonal_derij)
+	{
+		for j in 1:NGHOST+1
+		{
+			for k in 1:NGHOST+1
+			{
+				res += coarse_cross_d1[j-1]*coarse_cross_d1[k-1]
+				       *( coarse_yz_val(f, j, k) - coarse_yz_val(f,-j, k)
+				         -coarse_yz_val(f, j,-k) + coarse_yz_val(f,-j,-k))
+			}
+		}
+	}
+	else
+	{
+		for k in 1:NGHOST+1
+		{
+			res += coarse_cross_bd[k-1]
+			       *( coarse_yz_val(f, k, k) - coarse_yz_val(f,-k, k)
+			         +coarse_yz_val(f,-k,-k) - coarse_yz_val(f, k,-k))
+		}
+	}
+	return res
+}
+coarse_derxz_stencil(Field f)
+{
+	res = 0.0
+	for i in 1:NGHOST+1
+	{
+		for k in 1:NGHOST+1
+		{
+			res += coarse_cross_d1[i-1]*coarse_cross_d1[k-1]
+			       *( coarse_xz_val(f, i, k) - coarse_xz_val(f,-i, k)
+			         -coarse_xz_val(f, i,-k) + coarse_xz_val(f,-i,-k))
+		}
+	}
+	return res
+}
+#else
+#define AC_HAS_COARSE_CROSS (false)
+coarse_deryz_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"mixed derivatives on the coarsened grid only for STENCIL_ORDER 6 and 12\n");
+	return 0.0
+}
+coarse_derxz_stencil(Field f)
+{
+	suppress_unused_warning(f)
+	fatal_error_message(true,"mixed derivatives on the coarsened grid only for STENCIL_ORDER 6 and 12\n");
+	return 0.0
+}
+#endif
+
 #define AC_GEN_DERX_WITH_EXTENSION(NAME,STENCIL_NAME,EXTENSION_NAME) \
 	elemental NAME##EXTENSION_NAME(Field f) \
 	{ \
@@ -4675,6 +4768,10 @@ derxz(Field f)
 		{
 			grid_factor *= AC_inv_ds.z
 		}
+		if (AC_COARSE_Z_POINT)
+		{
+			return coarse_derxz_stencil(f)*coordinate_factor*grid_factor*AC_COARSE_Z_FAC
+		}
 		stencil_value = 0.0
 		if (AC_bidiagonal_derij)
 		{
@@ -4724,6 +4821,10 @@ deryz(Field f)
 		else
 		{
 			grid_factor *= AC_inv_ds.z
+		}
+		if (AC_COARSE_Z_POINT || AC_COARSE_Z_CROSS_ROW)
+		{
+			return coarse_deryz_stencil(f)*coordinate_factor*grid_factor*AC_COARSE_Z_FAC
 		}
 		stencil_value = 0.0
 		if (AC_bidiagonal_derij)
