@@ -5776,8 +5776,38 @@ node_is_unary_expr(const ASTNode* node)
 bool
 test_type(ASTNode* node, const char* type);
 
+const char* get_func_call_expr_type(ASTNode* node);
+const char* get_primary_expr_type_base(const ASTNode* node);
+//TP: returns the function call if the primary expression only wraps one, e.g. when apply_value_to_output_types
+//    has replaced the identifier x with output_value(x)
+static ASTNode*
+get_wrapped_func_call(const ASTNode* node)
+{
+	ASTNode* child = node->lhs;
+	while(child && !child->rhs && !child->buffer && !(child->type & NODE_FUNCTION_CALL))
+		child = child->lhs;
+	return (child && (child->type & NODE_FUNCTION_CALL)) ? child : NULL;
+}
 const char*
 get_primary_expr_type(const ASTNode* node)
+{
+	const char* res = get_primary_expr_type_base(node);
+	//TP: if the primary expression only wraps a call, the rule above gives the declared type of the function name,
+	//    which is "" for untyped intrinsics like output_value. In that case use the type the call returns.
+	//    Known types are kept as they are, e.g. Field for constructor-like calls Field(0)
+	if(!res || !strlen(res))
+	{
+		ASTNode* func_call = get_wrapped_func_call(node);
+		if(func_call)
+		{
+			const char* call_res = get_func_call_expr_type(func_call);
+			if(call_res && strlen(call_res)) return call_res;
+		}
+	}
+	return res;
+}
+const char*
+get_primary_expr_type_base(const ASTNode* node)
 {
 	const ASTNode* identifier = get_node_by_token(IDENTIFIER,node);
   	if (identifier &&  identifier->buffer && is_user_enum_option(identifier->buffer))
@@ -6027,6 +6057,14 @@ get_func_call_expr_type(ASTNode* node)
 				{
 					node->expr_type = call_info.types.data[0];
 				}
+			}
+			//TP: output_value(x) returns the value stored in the output x (apply_value_to_output_types wraps
+			//    every read of an output in it), so its type is the (element) type of x.
+			//    Without this e.g. abs(output_value(AC_x)) could not be resolved among the overloads of abs.
+			else if(func_name == OUTPUT_VALUE_STR && call_info.types.size == 1 && know_all_types(call_info.types)
+				&& !strstr(call_info.types.data[0],"OutputParam") && !strstr(call_info.types.data[0],"*"))
+			{
+				node->expr_type = call_info.types.data[0];
 			}
 			else if(func)
 			{
