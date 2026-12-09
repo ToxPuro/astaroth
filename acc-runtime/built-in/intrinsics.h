@@ -110,8 +110,8 @@ bool intrinsic ac_field_selected
 bool intrinsic ac_field_comm_is_single
 bool intrinsic ac_field_comm_is_half
 float intrinsic ac_real_to_float
-half intrinsic ac_real_to_half
-real intrinsic ac_half_to_real
+intrinsic ac_store_half
+real intrinsic ac_load_half
 intrinsic copy_arr
 intrinsic postprocess_reduce_result
 intrinsic ac_dummy_write

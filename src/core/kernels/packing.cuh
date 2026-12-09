@@ -114,7 +114,7 @@ acKernelPackData(const cudaStream_t stream, const VertexBufferArray vba,
     if (ac_is_empty(dims)) return AC_SUCCESS;
     const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     VertexBufferArray dsl_vba = vba;
-    acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_PACK_PARTIAL, (AcReal*)packed, single_packed, half_packed, vba_start, dims,
+    acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_PACK_PARTIAL, (AcReal*)packed, single_packed, reinterpret_cast<float*>(half_packed), vba_start, dims,
                        (long long)fields.bits[0], (long long)fields.bits[1], (int)comm_precision);
     return acLaunchKernel(AC_PACK_PARTIAL, stream, vba_start, vba_start + dims, dsl_vba);
 }
@@ -168,7 +168,7 @@ acKernelUnpackData(const cudaStream_t stream,
     const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     VertexBufferArray dsl_vba = vba;
     acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_UNPACK_PARTIAL, const_cast<AcReal*>(packed),
-                       const_cast<float*>(single_packed), const_cast<__half*>(half_packed), vba_start, dims,
+                       const_cast<float*>(single_packed), reinterpret_cast<float*>(const_cast<__half*>(half_packed)), vba_start, dims,
                        (long long)fields.bits[0], (long long)fields.bits[1], (int)comm_precision, reverse_y);
     return acLaunchKernel(AC_UNPACK_PARTIAL, stream, vba_start, vba_start + dims, dsl_vba);
 }
