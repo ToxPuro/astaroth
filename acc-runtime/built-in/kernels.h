@@ -219,13 +219,7 @@ utility Kernel AC_MULTIPLY_INPLACE_COMPLEX_FLOAT(const float val, complex_float[
 
 
 
-//TP: DSL versions of the full halo pack/unpack kernels (all communicated fields, see kernel_pack_data and
-//    kernel_unpack_data in src/core/kernels/packing.cuh). Launched by acKernelPackDataFull/acKernelUnpackDataFull
-//    over the halo segment [segment_start, segment_start + segment_dims).
-//    Being DSL kernels they get the contiguous variant (single base pointer for the fields) automatically.
-//    The packed buffer holds the communicated fields in Field enum order, each segment_dims sized.
-//TP: grid coarsening in z near the y boundaries (see AC_coarse_z_ncoarse in built-in/variables.h), DSL version of
-//    coarse_z_nphi/coarse_z_src in api/ac_coarse_z.h (used by the CUDA partial packing kernels).
+//TP: grid coarsening in z near the y boundaries (see AC_coarse_z_ncoarse in built-in/variables.h), used by the halo packing kernels.
 //    These are DSL functions instead of C++ helpers since the run_const variables they read can be compile-time
 //    constants, which are declared only inside the kernels that reference them.
 //    Returns the coarsening factor nphi of row y (0 if the row is not coarsened).
@@ -333,6 +327,38 @@ ac_coarse_z_src(int ac_y, int ac_z, int ac_z0, int ac_nz_seg)
     return ac_z
 }
 
+#if AC_LAGRANGIAN_GRID
+//TP: the coordinate fields are not periodic: on the boundary processes the halo values received from across
+//    the periodic boundary (or moved within the process) are shifted by the domain length.
+//    Returns the corrected value of the field ac_f at vertexIdx.
+ac_lagrangian_correction(Field ac_f, real ac_value)
+{
+    real ac_res = ac_value
+    if(ac_f == AC_COORDS.x && (AC_domain_coordinates.x == 0 || AC_domain_coordinates.x == AC_domain_decomposition.x-1))
+    {
+        if(vertexIdx.x >= AC_nlocal_max.x) ac_res += AC_len.x
+        if(vertexIdx.x <  AC_nmin.x)       ac_res -= AC_len.x
+    }
+    if(ac_f == AC_COORDS.y && (AC_domain_coordinates.y == 0 || AC_domain_coordinates.y == AC_domain_decomposition.y-1))
+    {
+        if(vertexIdx.y >= AC_nlocal_max.y) ac_res += AC_len.y
+        if(vertexIdx.y <  AC_nmin.y)       ac_res -= AC_len.y
+    }
+#if TWO_D == 0
+    if(ac_f == AC_COORDS.z && (AC_domain_coordinates.z == 0 || AC_domain_coordinates.z == AC_domain_decomposition.z-1))
+    {
+        if(vertexIdx.z >= AC_nlocal_max.z) ac_res += AC_len.z
+        if(vertexIdx.z <  AC_nmin.z)       ac_res -= AC_len.z
+    }
+#endif
+    return ac_res
+}
+#endif
+
+//TP: the halo packing kernels, launched by the packing functions in src/core/kernels/packing.cuh.
+//    Full pack/unpack: all communicated fields, over the halo segment [segment_start, segment_start + segment_dims).
+//    Being DSL kernels they get the contiguous variant (single base pointer for the fields) automatically.
+//    The packed buffer holds the communicated fields in Field enum order, each segment_dims sized.
 utility Kernel AC_PACK_FULL(real[] ac_packed, Volume ac_segment_start, Volume ac_segment_dims)
 {
     const int ac_i_packed = vertexIdx.x - ac_segment_start.x
@@ -373,27 +399,190 @@ utility Kernel AC_UNPACK_FULL(const real[] ac_packed, Volume ac_segment_start, V
             const Field ac_f = Field(ac_field)
             real ac_unpacked_value = ac_packed[ac_packed_idx + ac_i*ac_segment_size]
 #if AC_LAGRANGIAN_GRID
-            //TP: the coordinate fields are not periodic: on the boundary processes the halo values
-            //    received from across the periodic boundary are shifted by the domain length
-            if(ac_f == AC_COORDS.x && (AC_domain_coordinates.x == 0 || AC_domain_coordinates.x == AC_domain_decomposition.x-1))
-            {
-                if(vertexIdx.x >= AC_nlocal_max.x) ac_unpacked_value += AC_len.x
-                if(vertexIdx.x <  AC_nmin.x)       ac_unpacked_value -= AC_len.x
-            }
-            if(ac_f == AC_COORDS.y && (AC_domain_coordinates.y == 0 || AC_domain_coordinates.y == AC_domain_decomposition.y-1))
-            {
-                if(vertexIdx.y >= AC_nlocal_max.y) ac_unpacked_value += AC_len.y
-                if(vertexIdx.y <  AC_nmin.y)       ac_unpacked_value -= AC_len.y
-            }
-#if TWO_D == 0
-            if(ac_f == AC_COORDS.z && (AC_domain_coordinates.z == 0 || AC_domain_coordinates.z == AC_domain_decomposition.z-1))
-            {
-                if(vertexIdx.z >= AC_nlocal_max.z) ac_unpacked_value += AC_len.z
-                if(vertexIdx.z <  AC_nmin.z)       ac_unpacked_value -= AC_len.z
-            }
-#endif
+            ac_unpacked_value = ac_lagrangian_correction(ac_f, ac_unpacked_value)
 #endif
             ac_f[vertexIdx.x][vertexIdx.y][vertexIdx.z] = ac_unpacked_value
+            ac_i += 1
+        }
+    }
+}
+
+//TP: the partial halo packing kernels. They operate on the fields selected by the 128-bit mask ac_fields_lo (fields 0..63) / ac_fields_hi (fields 64..127),
+//    see ac_field_selected, and pack them in ascending Field order. Being DSL kernels they get the contiguous
+//    variant (single base pointer for the fields) automatically; acLaunchKernel checks the contiguity of the
+//    selected fields only (fields of reduced storage precision are never contiguous, so then the normal variant is used).
+utility Kernel AC_PACK_PARTIAL(real[] ac_packed, float[] ac_single_packed, half[] ac_half_packed, Volume ac_segment_start, Volume ac_segment_dims,
+                               long long ac_fields_lo, long long ac_fields_hi, int ac_comm_precision)
+{
+    const int ac_i_packed = vertexIdx.x - ac_segment_start.x
+    const int ac_j_packed = vertexIdx.y - ac_segment_start.y
+    const int ac_k_packed = vertexIdx.z - ac_segment_start.z
+    const int ac_packed_idx = ac_i_packed + ac_j_packed*ac_segment_dims.x + ac_k_packed*ac_segment_dims.x*ac_segment_dims.y
+    const int ac_segment_size = ac_segment_dims.x*ac_segment_dims.y*ac_segment_dims.z
+    const int ac_k_unpacked = ac_coarse_z_src(vertexIdx.y, vertexIdx.z, ac_segment_start.z, ac_segment_dims.z)
+    //TP: the fields are packed in ascending Field order into the buffer of their communication precision
+    int ac_i_real   = 0
+    int ac_i_single = 0
+    int ac_i_half   = 0
+    for ac_field in 0:NUM_VTXBUF_HANDLES
+    {
+        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        {
+            const Field ac_f = Field(ac_field)
+            const real ac_value = ac_f[vertexIdx.x][vertexIdx.y][ac_k_unpacked]
+            if(ac_field_comm_is_half(ac_f, ac_comm_precision))
+            {
+                ac_half_packed[ac_packed_idx + ac_i_half*ac_segment_size] = ac_real_to_half(ac_value)
+                ac_i_half += 1
+            }
+            else if(ac_field_comm_is_single(ac_f, ac_comm_precision))
+            {
+                ac_single_packed[ac_packed_idx + ac_i_single*ac_segment_size] = ac_real_to_float(ac_value)
+                ac_i_single += 1
+            }
+            else
+            {
+                ac_packed[ac_packed_idx + ac_i_real*ac_segment_size] = ac_value
+                ac_i_real += 1
+            }
+        }
+    }
+}
+
+//TP: reverse_y: halo received across a pole (the rows are mirrored)
+utility Kernel AC_UNPACK_PARTIAL(const real[] ac_packed, const float[] ac_single_packed, const half[] ac_half_packed, Volume ac_segment_start, Volume ac_segment_dims,
+                                 long long ac_fields_lo, long long ac_fields_hi, int ac_comm_precision, bool ac_reverse_y)
+{
+    const int ac_i_packed = vertexIdx.x - ac_segment_start.x
+    int ac_j_packed = vertexIdx.y - ac_segment_start.y
+    if(ac_reverse_y)
+    {
+        ac_j_packed = ac_segment_dims.y - 1 - ac_j_packed
+    }
+    const int ac_k_packed = vertexIdx.z - ac_segment_start.z
+    const int ac_packed_idx = ac_i_packed + ac_j_packed*ac_segment_dims.x + ac_k_packed*ac_segment_dims.x*ac_segment_dims.y
+    const int ac_segment_size = ac_segment_dims.x*ac_segment_dims.y*ac_segment_dims.z
+    int ac_i_real   = 0
+    int ac_i_single = 0
+    int ac_i_half   = 0
+    for ac_field in 0:NUM_VTXBUF_HANDLES
+    {
+        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        {
+            const Field ac_f = Field(ac_field)
+            real ac_unpacked_value = 0.0
+            if(ac_field_comm_is_half(ac_f, ac_comm_precision))
+            {
+                ac_unpacked_value = ac_half_to_real(ac_half_packed[ac_packed_idx + ac_i_half*ac_segment_size])
+                ac_i_half += 1
+            }
+            else if(ac_field_comm_is_single(ac_f, ac_comm_precision))
+            {
+                ac_unpacked_value = ac_single_packed[ac_packed_idx + ac_i_single*ac_segment_size]
+                ac_i_single += 1
+            }
+            else
+            {
+                ac_unpacked_value = ac_packed[ac_packed_idx + ac_i_real*ac_segment_size]
+                ac_i_real += 1
+            }
+#if AC_LAGRANGIAN_GRID
+            ac_unpacked_value = ac_lagrangian_correction(ac_f, ac_unpacked_value)
+#endif
+            //TP: the field accessor converts to the storage precision of the field
+            ac_f[vertexIdx.x][vertexIdx.y][vertexIdx.z] = ac_unpacked_value
+        }
+    }
+}
+
+//TP: red-black packing: packs every other point of the segment starting at ac_segment_start.
+//    Launched over [offset, ac_segment_dims) of the packed index space, i.e. vertexIdx is the packed index, not a mesh point.
+utility Kernel AC_PACK_PARTIAL_RB(real[] ac_packed, Volume ac_segment_start, Volume ac_segment_dims, long long ac_fields_lo, long long ac_fields_hi)
+{
+    const int ac_packed_idx = vertexIdx.x + vertexIdx.y*ac_segment_dims.x + vertexIdx.z*ac_segment_dims.x*ac_segment_dims.y
+    const int ac_segment_size = ac_segment_dims.x*ac_segment_dims.y*ac_segment_dims.z
+    const int ac_x = 2*vertexIdx.x + ac_segment_start.x
+    const int ac_y = 2*vertexIdx.y + ac_segment_start.y
+    const int ac_z = 2*vertexIdx.z + ac_segment_start.z
+    int ac_i = 0
+    for ac_field in 0:NUM_VTXBUF_HANDLES
+    {
+        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        {
+            const Field ac_f = Field(ac_field)
+            ac_packed[ac_packed_idx + ac_i*ac_segment_size] = ac_f[ac_x][ac_y][ac_z]
+            ac_i += 1
+        }
+    }
+}
+
+//TP: copies the segment [ac_src_start, ac_src_start + ac_dims) to [ac_dst_start, ac_dst_start + ac_dims) within the process
+//    (the halo exchange with itself). Launched over the destination segment.
+utility Kernel AC_MOVE_PARTIAL(Volume ac_src_start, Volume ac_dst_start, Volume ac_dims, long long ac_fields_lo, long long ac_fields_hi)
+{
+    const int ac_x = vertexIdx.x - ac_dst_start.x + ac_src_start.x
+    const int ac_y = vertexIdx.y - ac_dst_start.y + ac_src_start.y
+    const int ac_z = ac_coarse_z_src(ac_y, vertexIdx.z - ac_dst_start.z + ac_src_start.z, ac_src_start.z, ac_dims.z)
+    for ac_field in 0:NUM_VTXBUF_HANDLES
+    {
+        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        {
+            const Field ac_f = Field(ac_field)
+            real ac_value = ac_f[ac_x][ac_y][ac_z]
+#if AC_LAGRANGIAN_GRID
+            ac_value = ac_lagrangian_correction(ac_f, ac_value)
+#endif
+            ac_f[vertexIdx.x][vertexIdx.y][vertexIdx.z] = ac_value
+        }
+    }
+}
+
+//TP: index into the packed buffer of the shearing-periodic halos: the 3d halos come from multiple processes
+//    and are contiguous in y, with each process' halo (ac_num_fields fields of ac_mdims) after another.
+ac_shear_packed_index(int ac_x, int ac_y, int ac_z, int ac_field_slot, int3 ac_mdims, int ac_num_fields)
+{
+    return ac_x
+         + (ac_y % ac_mdims.y)*ac_mdims.x
+         + ac_z*ac_mdims.x*ac_mdims.y
+         + ac_field_slot*ac_mdims.x*ac_mdims.y*ac_mdims.z
+         + (ac_y / ac_mdims.y)*ac_mdims.x*ac_mdims.y*ac_mdims.z*ac_num_fields
+}
+//TP: unpacks the shearing-periodic halos, interpolating in y with the 6-point coefficients ac_c1..ac_c6.
+//    The message has the y extent AC_nlocal.y (whole side), the launch the extent of the segment.
+utility Kernel AC_SHEAR_UNPACK_PARTIAL(const real[] ac_packed, Volume ac_segment_start, Volume ac_segment_dims, long long ac_fields_lo, long long ac_fields_hi, int ac_num_fields,
+                                       real ac_c1, real ac_c2, real ac_c3, real ac_c4, real ac_c5, real ac_c6, int ac_offset)
+{
+    const int ac_x = vertexIdx.x - ac_segment_start.x
+    const int ac_y = vertexIdx.y - ac_segment_start.y + ac_offset
+    const int ac_z = vertexIdx.z - ac_segment_start.z
+    const int3 ac_mdims = (int3){ac_segment_dims.x, AC_nlocal.y, ac_segment_dims.z}
+    const bool ac_on_left_boundary = vertexIdx.x < NGHOST
+    int ac_i = 0
+    for ac_field in 0:NUM_VTXBUF_HANDLES
+    {
+        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        {
+            const Field ac_f = Field(ac_field)
+            real ac_res = 0.0
+            if(ac_on_left_boundary)
+            {
+                ac_res = ac_c1*ac_packed[ac_shear_packed_index(ac_x,ac_y+2,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c2*ac_packed[ac_shear_packed_index(ac_x,ac_y+1,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c3*ac_packed[ac_shear_packed_index(ac_x,ac_y+0,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c4*ac_packed[ac_shear_packed_index(ac_x,ac_y-1,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c5*ac_packed[ac_shear_packed_index(ac_x,ac_y-2,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c6*ac_packed[ac_shear_packed_index(ac_x,ac_y-3,ac_z,ac_i,ac_mdims,ac_num_fields)]
+            }
+            else
+            {
+                ac_res = ac_c1*ac_packed[ac_shear_packed_index(ac_x,ac_y-2,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c2*ac_packed[ac_shear_packed_index(ac_x,ac_y-1,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c3*ac_packed[ac_shear_packed_index(ac_x,ac_y-0,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c4*ac_packed[ac_shear_packed_index(ac_x,ac_y+1,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c5*ac_packed[ac_shear_packed_index(ac_x,ac_y+2,ac_z,ac_i,ac_mdims,ac_num_fields)]
+                       + ac_c6*ac_packed[ac_shear_packed_index(ac_x,ac_y+3,ac_z,ac_i,ac_mdims,ac_num_fields)]
+            }
+            ac_f[vertexIdx.x][vertexIdx.y][vertexIdx.z] = ac_res
             ac_i += 1
         }
     }
