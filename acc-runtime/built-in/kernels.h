@@ -556,7 +556,7 @@ utility Kernel AC_SHEAR_UNPACK_PARTIAL(const real[] ac_packed, Volume ac_segment
     const int ac_x = vertexIdx.x - ac_segment_start.x
     const int ac_y = vertexIdx.y - ac_segment_start.y + ac_offset
     const int ac_z = vertexIdx.z - ac_segment_start.z
-    const int3 ac_mdims = (int3){ac_segment_dims.x, AC_nlocal.y, ac_segment_dims.z}
+    const int3 ac_mdims = (int3){int(ac_segment_dims.x), AC_nlocal.y, int(ac_segment_dims.z)}
     const bool ac_on_left_boundary = vertexIdx.x < NGHOST
     int ac_i = 0
     for ac_field in 0:NUM_VTXBUF_HANDLES
