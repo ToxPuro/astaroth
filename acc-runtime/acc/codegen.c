@@ -7417,7 +7417,7 @@ gen_field_info(FILE* fp)
   //TP: the compiler is allowed to move dead field declarations till the end
   //TP: this way the user can easily loop all alive fields with the old 0:NUM_VTXBUF_HANDLES and same for the Astaroth library dead fields are skiped over automatically
   {
-        string_vec prof_types = get_prof_types();
+        //string_vec prof_types = get_prof_types();
 	FILE* fp_enums = fopen("builtin_enums.h","w");
   	fprintf(fp_enums,"#pragma once\n");
   	gen_enums(fp_enums,STENCIL_STR,"stencil_","NUM_STENCILS","Stencil");
@@ -7666,12 +7666,7 @@ gen_user_defines(const ASTNode* root_in, const char* out)
   //analysis generation and normal generation
   // Enums
   //
-  string_vec prof_types = get_prof_types();
-
-
-
-
-
+  //string_vec prof_types = get_prof_types();
   {
   	fprintf(fp, "static const bool skip_kernel_in_analysis[NUM_KERNELS] = {");
   	int k_counter = 0;
