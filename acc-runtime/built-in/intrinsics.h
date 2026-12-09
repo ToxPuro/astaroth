@@ -106,6 +106,12 @@ intrinsic ac_get_process_decomposition
 int3 intrinsic ac_get_field_halos(Field)
 bool intrinsic ac_field_has_default_dims(Field)
 bool intrinsic is_communicated(Field)
+bool intrinsic ac_field_selected
+bool intrinsic ac_field_comm_is_single
+bool intrinsic ac_field_comm_is_half
+float intrinsic ac_real_to_float
+half intrinsic ac_real_to_half
+real intrinsic ac_half_to_real
 intrinsic copy_arr
 intrinsic postprocess_reduce_result
 intrinsic ac_dummy_write

@@ -638,10 +638,38 @@ get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], 
 
 // Returns true and fills dst if all fields accessed by the kernel are of the default size and contiguous in memory,
 // in which case the contiguous variant of the kernel can be launched. If not and reason is given, writes why to it.
+// The partial halo packing kernels (built-in/kernels.h) operate on the fields selected by the 128-bit mask in their
+// input params (see ac_field_selected), through vba.in only. Returns false for the other kernels.
+static bool
+get_packing_field_accesses(const AcKernel kernel, const acKernelInputParams& params, AcKernelFieldAccesses* accesses)
+{
+  long long lo = 0, hi = 0;
+  switch (kernel)
+  {
+    case AC_PACK_PARTIAL:         lo = params.AC_PACK_PARTIAL.ac_fields_lo;         hi = params.AC_PACK_PARTIAL.ac_fields_hi;         break;
+    case AC_UNPACK_PARTIAL:       lo = params.AC_UNPACK_PARTIAL.ac_fields_lo;       hi = params.AC_UNPACK_PARTIAL.ac_fields_hi;       break;
+    case AC_PACK_PARTIAL_RB:      lo = params.AC_PACK_PARTIAL_RB.ac_fields_lo;      hi = params.AC_PACK_PARTIAL_RB.ac_fields_hi;      break;
+    case AC_MOVE_PARTIAL:         lo = params.AC_MOVE_PARTIAL.ac_fields_lo;         hi = params.AC_MOVE_PARTIAL.ac_fields_hi;         break;
+    case AC_SHEAR_UNPACK_PARTIAL: lo = params.AC_SHEAR_UNPACK_PARTIAL.ac_fields_lo; hi = params.AC_SHEAR_UNPACK_PARTIAL.ac_fields_hi; break;
+    default: return false;
+  }
+  for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
+  {
+    const unsigned long long word = (unsigned long long)(f < 64 ? lo : hi);
+    accesses->in[f]  = f < 128 && ((word >> (f % 64)) & 1ULL);
+    accesses->out[f] = false;
+  }
+  return true;
+}
+
 static bool
 get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVertexBufferArrayContiguous* dst, std::string* reason)
 {
-  const AcKernelFieldAccesses& accesses = get_kernel_field_accesses()[kernel];
+  AcKernelFieldAccesses packing_accesses;
+  const AcKernelFieldAccesses& accesses =
+      get_packing_field_accesses(kernel, vba.on_device.kernel_input_params, &packing_accesses)
+      ? packing_accesses
+      : get_kernel_field_accesses()[kernel];
   if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  &dst->in,  "input",  reason)) return false;
   if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, &dst->out, "output", reason)) return false;
   memcpy(dst->complex_in, vba.on_device.complex_in, sizeof(dst->complex_in));
@@ -1315,7 +1343,9 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
   //TP: the packing kernels are launched asynchronously inside halo exchanges, where ranks pack their segments
   //    in different orders (and some not at all at physical boundaries). A collective gather of the measurements
   //    could then mismatch or deadlock, so they are always autotuned locally.
-  const bool packing_kernel = kernel == AC_PACK_FULL || kernel == AC_UNPACK_FULL;
+  const bool packing_kernel = kernel == AC_PACK_FULL || kernel == AC_UNPACK_FULL
+                           || kernel == AC_PACK_PARTIAL || kernel == AC_UNPACK_PARTIAL || kernel == AC_PACK_PARTIAL_RB
+                           || kernel == AC_MOVE_PARTIAL || kernel == AC_SHEAR_UNPACK_PARTIAL;
   const bool parallel_autotuning = !on_halos && !packing_kernel && AC_MPI_ENABLED && !uneven_grid_decomp;
   if (parallel_autotuning)
   {
