@@ -106,7 +106,6 @@ intrinsic ac_get_process_decomposition
 int3 intrinsic ac_get_field_halos(Field)
 bool intrinsic ac_field_has_default_dims(Field)
 bool intrinsic is_communicated(Field)
-int intrinsic coarse_z_src
 intrinsic copy_arr
 intrinsic postprocess_reduce_result
 intrinsic ac_dummy_write

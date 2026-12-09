@@ -818,12 +818,6 @@ is_communicated(const Field&)
 {
 	return true;
 }
-//TP: the analysis only needs to know which fields are accessed, not the exact z index of the coarsened rows
-static int
-coarse_z_src(const int, const int z, const int, const int)
-{
-	return z;
-}
 AC_ANALYSIS_SHARED void
 write_base(const Field& field, const AcReal&)
 {

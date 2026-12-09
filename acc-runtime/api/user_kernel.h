@@ -91,7 +91,6 @@ ac_default_field_stride_bytes(const T)
 #include "device_fields_info.h"
 #include "device_output_info.h"
 #include "vtxbuf_is_communicated_func.h" // is_communicated, used by AC_PACK_FULL/AC_UNPACK_FULL
-#include "ac_coarse_z.h"                // coarse_z_src, used by AC_PACK_FULL
 
 static __device__ UNUSED int3
 ac_get_field_halos(const Field& field)

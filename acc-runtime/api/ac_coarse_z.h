@@ -1,7 +1,9 @@
 #pragma once
 // Grid coarsening in z near the y boundaries, used by the halo packing kernels
-// (CUDA kernels in src/core/kernels/packing.cuh and the DSL kernels AC_PACK_FULL in built-in/kernels.h).
-// Requires the device mesh info (VAL) to be declared before inclusion.
+// by the CUDA partial packing kernels in src/core/kernels/packing.cuh. The DSL kernels use the DSL versions
+// ac_coarse_z_nphi/ac_coarse_z_src in built-in/kernels.h: the run_const variables read here can be compile-time
+// constants, which in the generated kernel files are declared only inside the kernels referencing them.
+// Requires the device mesh info (VAL) to be declared before inclusion (as in src/core/kernels/kernels.cu).
 
 /*
   Grid coarsening in z near the y boundaries (see AC_coarse_z_ncoarse in built-in/variables.h).
