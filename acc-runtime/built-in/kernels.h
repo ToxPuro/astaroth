@@ -224,6 +224,115 @@ utility Kernel AC_MULTIPLY_INPLACE_COMPLEX_FLOAT(const float val, complex_float[
 //    over the halo segment [segment_start, segment_start + segment_dims).
 //    Being DSL kernels they get the contiguous variant (single base pointer for the fields) automatically.
 //    The packed buffer holds the communicated fields in Field enum order, each segment_dims sized.
+//TP: grid coarsening in z near the y boundaries (see AC_coarse_z_ncoarse in built-in/variables.h), DSL version of
+//    coarse_z_nphi/coarse_z_src in api/ac_coarse_z.h (used by the CUDA partial packing kernels).
+//    These are DSL functions instead of C++ helpers since the run_const variables they read can be compile-time
+//    constants, which are declared only inside the kernels that reference them.
+//    Returns the coarsening factor nphi of row y (0 if the row is not coarsened).
+ac_coarse_z_nphi(int y)
+{
+    const int ncoarse = AC_coarse_z_ncoarse
+    if(ncoarse <= 1)
+    {
+        return 0
+    }
+    int k = 0
+    if(AC_domain_coordinates.y == 0)
+    {
+        k = y - AC_nmin.y + 1
+    }
+    if((k < 1 || k > ncoarse-1) && AC_domain_coordinates.y == AC_domain_decomposition.y-1)
+    {
+        k = AC_nlocal_max.y - y
+    }
+    if(k < 1 || k > ncoarse-1)
+    {
+        return 0
+    }
+    if(AC_coarse_z_rule == 0)
+    {
+        return (ncoarse + k - 1)/k
+    }
+    //'two-step' (see AC_coarse_z_rule): same rule as coarse_nphi in Pencil Code's grid.f90
+    const int nzg = AC_ngrid.z
+    //n1: the largest divisor of nzg not above ncoarse
+    int n1 = 1
+    for d in 1:nzg+1
+    {
+        if(d <= ncoarse && nzg % d == 0)
+        {
+            n1 = d
+        }
+    }
+    const double dth = 3.14159265358979323846d/AC_ngrid.y
+    if(AC_coarse_z_rule == 1)
+    {
+        const double target = n1*sin(0.5d*dth)/sin((k-0.5d)*dth)*(1.0d-1e-9d)
+        for d in 1:nzg+1
+        {
+            if(nzg % d == 0 && d >= target)
+            {
+                if(d > 1)
+                {
+                    return d
+                }
+                return 0
+            }
+        }
+        return 0
+    }
+    //'two-step-nested': each factor the smallest divisor of the previous row's factor above the threshold
+    int nphi = n1
+    for kk in 2:k+1
+    {
+        const double target = n1*sin(0.5d*dth)/sin((kk-0.5d)*dth)*(1.0d-1e-9d)
+        int new_nphi = nphi
+        bool found = false
+        for d in 1:nphi+1
+        {
+            if(!found && nphi % d == 0 && d >= target)
+            {
+                new_nphi = d
+                found = true
+            }
+        }
+        nphi = new_nphi
+    }
+    if(nphi > 1)
+    {
+        return nphi
+    }
+    return 0
+}
+//    z index of the point to be sent for the point (y,z) of a halo segment starting at z0 with z extent nz_seg.
+//    In the coarsened rows, a segment sent in z (z extent NGHOST, at the lower or upper end of the domain)
+//    takes the NGHOST nearest coarse-grid points instead of the NGHOST nearest points (as Pencil Code's mpicomm).
+ac_coarse_z_src(int y, int z, int z0, int nz_seg)
+{
+    if(AC_coarse_z_ncoarse <= 1 || nz_seg != NGHOST)
+    {
+        return z
+    }
+    const int nphi = ac_coarse_z_nphi(y)
+    if(nphi <= 1)
+    {
+        return z
+    }
+    const int n1 = AC_nmin.z
+    const int nz = AC_nlocal.z
+    const int first = n1 + ((nphi - nz % nphi)*AC_domain_coordinates.z) % nphi
+    if(z0 == n1)
+    {
+        return first + (z-n1)*nphi
+    }
+    if(z0 == n1+nz-NGHOST)
+    {
+        const int last = first + ((n1+nz-1-first)/nphi)*nphi
+        return last - (n1+nz-1-z)*nphi
+    }
+    return z
+}
+
 utility Kernel AC_PACK_FULL(real[] packed, Volume segment_start, Volume segment_dims)
 {
     const int i_packed = vertexIdx.x - segment_start.x
@@ -231,7 +340,7 @@ utility Kernel AC_PACK_FULL(real[] packed, Volume segment_start, Volume segment_
     const int k_packed = vertexIdx.z - segment_start.z
     const int packed_idx = i_packed + j_packed*segment_dims.x + k_packed*segment_dims.x*segment_dims.y
     const int segment_size = segment_dims.x*segment_dims.y*segment_dims.z
-    const int k_unpacked = coarse_z_src(vertexIdx.y, vertexIdx.z, segment_start.z, segment_dims.z)
+    const int k_unpacked = ac_coarse_z_src(vertexIdx.y, vertexIdx.z, segment_start.z, segment_dims.z)
     int i = 0
     for field in 0:NUM_VTXBUF_HANDLES
     {
