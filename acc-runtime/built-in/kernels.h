@@ -229,52 +229,52 @@ utility Kernel AC_MULTIPLY_INPLACE_COMPLEX_FLOAT(const float val, complex_float[
 //    These are DSL functions instead of C++ helpers since the run_const variables they read can be compile-time
 //    constants, which are declared only inside the kernels that reference them.
 //    Returns the coarsening factor nphi of row y (0 if the row is not coarsened).
-ac_coarse_z_nphi(int y)
+ac_coarse_z_nphi(int ac_y)
 {
-    const int ncoarse = AC_coarse_z_ncoarse
-    if(ncoarse <= 1)
+    const int ac_ncoarse = AC_coarse_z_ncoarse
+    if(ac_ncoarse <= 1)
     {
         return 0
     }
-    int k = 0
+    int ac_k = 0
     if(AC_domain_coordinates.y == 0)
     {
-        k = y - AC_nmin.y + 1
+        ac_k = ac_y - AC_nmin.y + 1
     }
-    if((k < 1 || k > ncoarse-1) && AC_domain_coordinates.y == AC_domain_decomposition.y-1)
+    if((ac_k < 1 || ac_k > ac_ncoarse-1) && AC_domain_coordinates.y == AC_domain_decomposition.y-1)
     {
-        k = AC_nlocal_max.y - y
+        ac_k = AC_nlocal_max.y - ac_y
     }
-    if(k < 1 || k > ncoarse-1)
+    if(ac_k < 1 || ac_k > ac_ncoarse-1)
     {
         return 0
     }
     if(AC_coarse_z_rule == 0)
     {
-        return (ncoarse + k - 1)/k
+        return (ac_ncoarse + ac_k - 1)/ac_k
     }
     //'two-step' (see AC_coarse_z_rule): same rule as coarse_nphi in Pencil Code's grid.f90
-    const int nzg = AC_ngrid.z
+    const int ac_nzg = AC_ngrid.z
     //n1: the largest divisor of nzg not above ncoarse
-    int n1 = 1
-    for d in 1:nzg+1
+    int ac_n1 = 1
+    for ac_d in 1:ac_nzg+1
     {
-        if(d <= ncoarse && nzg % d == 0)
+        if(ac_d <= ac_ncoarse && ac_nzg % ac_d == 0)
         {
-            n1 = d
+            ac_n1 = ac_d
         }
     }
-    const double dth = 3.14159265358979323846d/AC_ngrid.y
+    const double ac_dth = 3.14159265358979323846d/AC_ngrid.y
     if(AC_coarse_z_rule == 1)
     {
-        const double target = n1*sin(0.5d*dth)/sin((k-0.5d)*dth)*(1.0d-1e-9d)
-        for d in 1:nzg+1
+        const double ac_target = ac_n1*sin(0.5d*ac_dth)/sin((ac_k-0.5d)*ac_dth)*(1.0d-1e-9d)
+        for ac_d in 1:ac_nzg+1
         {
-            if(nzg % d == 0 && d >= target)
+            if(ac_nzg % ac_d == 0 && ac_d >= ac_target)
             {
-                if(d > 1)
+                if(ac_d > 1)
                 {
-                    return d
+                    return ac_d
                 }
                 return 0
             }
@@ -282,119 +282,119 @@ ac_coarse_z_nphi(int y)
         return 0
     }
     //'two-step-nested': each factor the smallest divisor of the previous row's factor above the threshold
-    int nphi = n1
-    for kk in 2:k+1
+    int ac_nphi = ac_n1
+    for ac_kk in 2:ac_k+1
     {
-        const double target = n1*sin(0.5d*dth)/sin((kk-0.5d)*dth)*(1.0d-1e-9d)
-        int new_nphi = nphi
-        bool found = false
-        for d in 1:nphi+1
+        const double ac_target = ac_n1*sin(0.5d*ac_dth)/sin((ac_kk-0.5d)*ac_dth)*(1.0d-1e-9d)
+        int ac_new_nphi = ac_nphi
+        bool ac_found = false
+        for ac_d in 1:ac_nphi+1
         {
-            if(!found && nphi % d == 0 && d >= target)
+            if(!ac_found && ac_nphi % ac_d == 0 && ac_d >= ac_target)
             {
-                new_nphi = d
-                found = true
+                ac_new_nphi = ac_d
+                ac_found = true
             }
         }
-        nphi = new_nphi
+        ac_nphi = ac_new_nphi
     }
-    if(nphi > 1)
+    if(ac_nphi > 1)
     {
-        return nphi
+        return ac_nphi
     }
     return 0
 }
 //    z index of the point to be sent for the point (y,z) of a halo segment starting at z0 with z extent nz_seg.
 //    In the coarsened rows, a segment sent in z (z extent NGHOST, at the lower or upper end of the domain)
 //    takes the NGHOST nearest coarse-grid points instead of the NGHOST nearest points (as Pencil Code's mpicomm).
-ac_coarse_z_src(int y, int z, int z0, int nz_seg)
+ac_coarse_z_src(int ac_y, int ac_z, int ac_z0, int ac_nz_seg)
 {
-    if(AC_coarse_z_ncoarse <= 1 || nz_seg != NGHOST)
+    if(AC_coarse_z_ncoarse <= 1 || ac_nz_seg != NGHOST)
     {
-        return z
+        return ac_z
     }
-    const int nphi = ac_coarse_z_nphi(y)
-    if(nphi <= 1)
+    const int ac_nphi = ac_coarse_z_nphi(ac_y)
+    if(ac_nphi <= 1)
     {
-        return z
+        return ac_z
     }
-    const int n1 = AC_nmin.z
-    const int nz = AC_nlocal.z
-    const int first = n1 + ((nphi - nz % nphi)*AC_domain_coordinates.z) % nphi
-    if(z0 == n1)
+    const int ac_n1 = AC_nmin.z
+    const int ac_nz = AC_nlocal.z
+    const int ac_first = ac_n1 + ((ac_nphi - ac_nz % ac_nphi)*AC_domain_coordinates.z) % ac_nphi
+    if(ac_z0 == ac_n1)
     {
-        return first + (z-n1)*nphi
+        return ac_first + (ac_z-ac_n1)*ac_nphi
     }
-    if(z0 == n1+nz-NGHOST)
+    if(ac_z0 == ac_n1+ac_nz-NGHOST)
     {
-        const int last = first + ((n1+nz-1-first)/nphi)*nphi
-        return last - (n1+nz-1-z)*nphi
+        const int ac_last = ac_first + ((ac_n1+ac_nz-1-ac_first)/ac_nphi)*ac_nphi
+        return ac_last - (ac_n1+ac_nz-1-ac_z)*ac_nphi
     }
-    return z
+    return ac_z
 }
 
-utility Kernel AC_PACK_FULL(real[] packed, Volume segment_start, Volume segment_dims)
+utility Kernel AC_PACK_FULL(real[] ac_packed, Volume ac_segment_start, Volume ac_segment_dims)
 {
-    const int i_packed = vertexIdx.x - segment_start.x
-    const int j_packed = vertexIdx.y - segment_start.y
-    const int k_packed = vertexIdx.z - segment_start.z
-    const int packed_idx = i_packed + j_packed*segment_dims.x + k_packed*segment_dims.x*segment_dims.y
-    const int segment_size = segment_dims.x*segment_dims.y*segment_dims.z
-    const int k_unpacked = ac_coarse_z_src(vertexIdx.y, vertexIdx.z, segment_start.z, segment_dims.z)
-    int i = 0
-    for field in 0:NUM_VTXBUF_HANDLES
+    const int ac_i_packed = vertexIdx.x - ac_segment_start.x
+    const int ac_j_packed = vertexIdx.y - ac_segment_start.y
+    const int ac_k_packed = vertexIdx.z - ac_segment_start.z
+    const int ac_packed_idx = ac_i_packed + ac_j_packed*ac_segment_dims.x + ac_k_packed*ac_segment_dims.x*ac_segment_dims.y
+    const int ac_segment_size = ac_segment_dims.x*ac_segment_dims.y*ac_segment_dims.z
+    const int ac_k_unpacked = ac_coarse_z_src(vertexIdx.y, vertexIdx.z, ac_segment_start.z, ac_segment_dims.z)
+    int ac_i = 0
+    for ac_field in 0:NUM_VTXBUF_HANDLES
     {
-        if(is_communicated(Field(field)))
+        if(is_communicated(Field(ac_field)))
         {
-            const Field f = Field(field)
-            packed[packed_idx + i*segment_size] = f[vertexIdx.x][vertexIdx.y][k_unpacked]
-            i += 1
+            const Field ac_f = Field(ac_field)
+            ac_packed[ac_packed_idx + ac_i*ac_segment_size] = ac_f[vertexIdx.x][vertexIdx.y][ac_k_unpacked]
+            ac_i += 1
         }
     }
 }
 
 //TP: reverse_y: halo received across a pole (the rows are mirrored)
-utility Kernel AC_UNPACK_FULL(const real[] packed, Volume segment_start, Volume segment_dims, bool reverse_y)
+utility Kernel AC_UNPACK_FULL(const real[] ac_packed, Volume ac_segment_start, Volume ac_segment_dims, bool ac_reverse_y)
 {
-    const int i_packed = vertexIdx.x - segment_start.x
-    int j_packed = vertexIdx.y - segment_start.y
-    if(reverse_y)
+    const int ac_i_packed = vertexIdx.x - ac_segment_start.x
+    int ac_j_packed = vertexIdx.y - ac_segment_start.y
+    if(ac_reverse_y)
     {
-        j_packed = segment_dims.y - 1 - j_packed
+        ac_j_packed = ac_segment_dims.y - 1 - ac_j_packed
     }
-    const int k_packed = vertexIdx.z - segment_start.z
-    const int packed_idx = i_packed + j_packed*segment_dims.x + k_packed*segment_dims.x*segment_dims.y
-    const int segment_size = segment_dims.x*segment_dims.y*segment_dims.z
-    int i = 0
-    for field in 0:NUM_VTXBUF_HANDLES
+    const int ac_k_packed = vertexIdx.z - ac_segment_start.z
+    const int ac_packed_idx = ac_i_packed + ac_j_packed*ac_segment_dims.x + ac_k_packed*ac_segment_dims.x*ac_segment_dims.y
+    const int ac_segment_size = ac_segment_dims.x*ac_segment_dims.y*ac_segment_dims.z
+    int ac_i = 0
+    for ac_field in 0:NUM_VTXBUF_HANDLES
     {
-        if(is_communicated(Field(field)))
+        if(is_communicated(Field(ac_field)))
         {
-            const Field f = Field(field)
-            real unpacked_value = packed[packed_idx + i*segment_size]
+            const Field ac_f = Field(ac_field)
+            real ac_unpacked_value = ac_packed[ac_packed_idx + ac_i*ac_segment_size]
 #if AC_LAGRANGIAN_GRID
             //TP: the coordinate fields are not periodic: on the boundary processes the halo values
             //    received from across the periodic boundary are shifted by the domain length
-            if(f == AC_COORDS.x && (AC_domain_coordinates.x == 0 || AC_domain_coordinates.x == AC_domain_decomposition.x-1))
+            if(ac_f == AC_COORDS.x && (AC_domain_coordinates.x == 0 || AC_domain_coordinates.x == AC_domain_decomposition.x-1))
             {
-                if(vertexIdx.x >= AC_nlocal_max.x) unpacked_value += AC_len.x
-                if(vertexIdx.x <  AC_nmin.x)       unpacked_value -= AC_len.x
+                if(vertexIdx.x >= AC_nlocal_max.x) ac_unpacked_value += AC_len.x
+                if(vertexIdx.x <  AC_nmin.x)       ac_unpacked_value -= AC_len.x
             }
-            if(f == AC_COORDS.y && (AC_domain_coordinates.y == 0 || AC_domain_coordinates.y == AC_domain_decomposition.y-1))
+            if(ac_f == AC_COORDS.y && (AC_domain_coordinates.y == 0 || AC_domain_coordinates.y == AC_domain_decomposition.y-1))
             {
-                if(vertexIdx.y >= AC_nlocal_max.y) unpacked_value += AC_len.y
-                if(vertexIdx.y <  AC_nmin.y)       unpacked_value -= AC_len.y
+                if(vertexIdx.y >= AC_nlocal_max.y) ac_unpacked_value += AC_len.y
+                if(vertexIdx.y <  AC_nmin.y)       ac_unpacked_value -= AC_len.y
             }
 #if TWO_D == 0
-            if(f == AC_COORDS.z && (AC_domain_coordinates.z == 0 || AC_domain_coordinates.z == AC_domain_decomposition.z-1))
+            if(ac_f == AC_COORDS.z && (AC_domain_coordinates.z == 0 || AC_domain_coordinates.z == AC_domain_decomposition.z-1))
             {
-                if(vertexIdx.z >= AC_nlocal_max.z) unpacked_value += AC_len.z
-                if(vertexIdx.z <  AC_nmin.z)       unpacked_value -= AC_len.z
+                if(vertexIdx.z >= AC_nlocal_max.z) ac_unpacked_value += AC_len.z
+                if(vertexIdx.z <  AC_nmin.z)       ac_unpacked_value -= AC_len.z
             }
 #endif
 #endif
-            f[vertexIdx.x][vertexIdx.y][vertexIdx.z] = unpacked_value
-            i += 1
+            ac_f[vertexIdx.x][vertexIdx.y][vertexIdx.z] = ac_unpacked_value
+            ac_i += 1
         }
     }
 }
