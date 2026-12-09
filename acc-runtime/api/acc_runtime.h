@@ -204,7 +204,8 @@ static __device__ __forceinline__ long long ac_default_field_stride_bytes(const 
 // base + f*AC_mlocal.x*AC_mlocal.y*AC_mlocal.z*sizeof(AcReal).
 // Lets the contiguous kernel variants pass a single pointer instead of NUM_VTXBUF_HANDLES pointers.
 // vba.in[f] / vba.out[f] keep working in the generated kernels through operator[].
-typedef struct {
+// Tagged since an anonymous struct with a member template is not C-compatible (clang -Wnon-c-typedef-for-linkage).
+typedef struct AcContiguousFieldPointers {
     void* base;
 #ifdef __cplusplus
     template <typename T>
