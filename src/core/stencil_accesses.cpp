@@ -809,6 +809,21 @@ ac_field_has_default_dims(const Field& field)
 {
 	return vtxbuf_dims[field] == AC_mlocal;
 }
+//TP: used by the halo packing kernels AC_PACK_FULL/AC_UNPACK_FULL. Which fields are communicated depends on this analysis
+//    (fields with stencil/ray ops), so during the analysis it is not known yet: assume that every field might be communicated.
+//    Otherwise the code generation would e.g. not generate the writes of AC_UNPACK_FULL for fields that turn out to be communicated.
+//    Utility kernels are skipped when deciding which fields are alive/communicated, so this does not keep fields alive.
+static bool
+is_communicated(const Field&)
+{
+	return true;
+}
+//TP: the analysis only needs to know which fields are accessed, not the exact z index of the coarsened rows
+static int
+coarse_z_src(const int, const int z, const int, const int)
+{
+	return z;
+}
 AC_ANALYSIS_SHARED void
 write_base(const Field& field, const AcReal&)
 {

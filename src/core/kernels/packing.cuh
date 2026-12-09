@@ -19,14 +19,6 @@
 #include "vtxbuf_is_communicated_func.h"
 
 #if AC_CPU_BUILD
-#define KERNEL_PREFIX \
-	for(int threadIdx_x = 0; threadIdx_x < (int)end.x-(int)start.x; ++threadIdx_x) \
-	{ \
-		for(int threadIdx_y = 0; threadIdx_y < (int)end.y-(int)start.y; ++threadIdx_y) \
-		{ \
-			for(int threadIdx_z = 0; threadIdx_z < (int)end.z-(int)start.z; ++threadIdx_z) \
-			{ \
-				const int3 threadIdx = (int3){threadIdx_x,threadIdx_y,threadIdx_z}; 
 #define KERNEL_DIMS_PREFIX \
 	for(int threadIdx_x = 0; threadIdx_x < dims.x; ++threadIdx_x) \
 	{ \
@@ -44,7 +36,6 @@
 
 #else
 
-#define KERNEL_PREFIX
 #define KERNEL_DIMS_PREFIX
 #define KERNEL_POSTFIX
 
@@ -88,102 +79,7 @@ struct GpuVtxBufHandles
 	VertexBufferHandle field[NUM_COMMUNICATED_FIELDS+1];
 	void* ptr[NUM_VTXBUF_HANDLES+1];
 };
-/*
-  Grid coarsening in z near the y boundaries (see AC_coarse_z_ncoarse in built-in/variables.h).
-  Returns the coarsening factor nphi of row y (0 if the row is not coarsened).
-*/
-static inline __device__ int
-coarse_z_nphi(const int y)
-{
-    const int ncoarse = VAL(AC_coarse_z_ncoarse);
-    if (ncoarse <= 1) return 0;
-    int k = 0;
-    if (VAL(AC_domain_coordinates).y == 0)                                k = y - VAL(AC_nmin).y + 1;
-    if ((k < 1 || k > ncoarse-1) && VAL(AC_domain_coordinates).y == VAL(AC_domain_decomposition).y-1)
-                                                                          k = VAL(AC_nlocal_max).y - y;
-    if (k < 1 || k > ncoarse-1) return 0;
-    if (VAL(AC_coarse_z_rule) == 0) return (ncoarse + k - 1)/k;
-    // 'two-step' (see AC_coarse_z_rule): same rule as coarse_nphi in Pencil Code's grid.f90
-    const int nzg = VAL(AC_ngrid).z;
-    int n1 = 1;
-    for (int d = min(ncoarse, nzg); d >= 1; --d) if (nzg % d == 0) { n1 = d; break; }
-    const double dth = M_PI/VAL(AC_ngrid).y;
-    if (VAL(AC_coarse_z_rule) == 1)
-    {
-        const double target = n1*sin(0.5*dth)/sin((k-0.5)*dth)*(1.-1e-9);
-        for (int d = 1; d <= nzg; ++d) if (nzg % d == 0 && d >= target) return d > 1 ? d : 0;
-        return 0;
-    }
-    // 'two-step-nested': each factor the smallest divisor of the previous row's factor above the threshold
-    int nphi = n1;
-    for (int kk = 2; kk <= k; ++kk)
-    {
-        const double target = n1*sin(0.5*dth)/sin((kk-0.5)*dth)*(1.-1e-9);
-        for (int d = 1; d <= nphi; ++d) if (nphi % d == 0 && d >= target) { nphi = d; break; }
-    }
-    return nphi > 1 ? nphi : 0;
-}
-/*
-  z index of the point to be sent for the point (y,z) of a halo segment starting at z0 with z extent nz_seg.
-  In the coarsened rows, a segment sent in z (z extent NGHOST, at the lower or upper end of the domain)
-  takes the NGHOST nearest coarse-grid points instead of the NGHOST nearest points (as Pencil Code's mpicomm).
-*/
-static inline __device__ int
-coarse_z_src(const int y, const int z, const int z0, const int nz_seg)
-{
-    if (VAL(AC_coarse_z_ncoarse) <= 1 || nz_seg != NGHOST) return z;
-    const int nphi = coarse_z_nphi(y);
-    if (nphi <= 1) return z;
-    const int n1 = VAL(AC_nmin).z;
-    const int nz = VAL(AC_nlocal).z;
-    const int first = n1 + ((nphi - nz % nphi)*VAL(AC_domain_coordinates).z) % nphi;
-    if (z0 == n1) return first + (z-n1)*nphi;
-    if (z0 == n1+nz-NGHOST)
-    {
-        const int last = first + ((n1+nz-1-first)/nphi)*nphi;
-        return last - (n1+nz-1-z)*nphi;
-    }
-    return z;
-}
-
-static __global__ void
-kernel_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const int3 dims,
-                 AcRealPacked* packed)
-{ 
-    KERNEL_DIMS_PREFIX
-    const int i_packed = threadIdx.x + blockIdx.x * blockDim.x;
-    const int j_packed = threadIdx.y + blockIdx.y * blockDim.y;
-    const int k_packed = threadIdx.z + blockIdx.z * blockDim.z;
-
-    // If within the start-end range (this allows threadblock dims that are not
-    // divisible by end - start)
-    if (i_packed >= dims.x || //
-        j_packed >= dims.y || //
-        k_packed >= dims.z) {
-        return;
-    }
-
-    const int i_unpacked = i_packed + vba_start.x;
-    const int j_unpacked = j_packed + vba_start.y;
-    const int k_unpacked = coarse_z_src(j_unpacked, k_packed + vba_start.z, vba_start.z, dims.z);
-
-    const int packed_idx   = i_packed +        //
-                           j_packed * dims.x + //
-                           k_packed * dims.x * dims.y;
-
-    const size_t vtxbuf_offset = dims.x * dims.y * dims.z;
-
-    //#pragma unroll
-    int i = 0;
-    for (int j = 0; j < NUM_VTXBUF_HANDLES; ++j)
-    {
-      const int unpacked_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_unpacked, j_unpacked, k_unpacked,VAL(vtxbuf_device_dims[j]));
-      const int dst_idx = packed_idx + i * vtxbuf_offset;
-      i += is_communicated(static_cast<Field>(j));
-      if(is_communicated(static_cast<Field>(j))) packed[dst_idx] = ((AcReal*)in.ptr[j])[unpacked_idx];
-    }
-    KERNEL_POSTFIX
-}
+#include "ac_coarse_z.h"
 
 static inline __device__ int3
 is_on_boundary()
@@ -220,49 +116,6 @@ lagrangian_correction(const int j, const Field3 coords, const int3 indexes)
 }
 
 
-static __global__ void
-kernel_unpack_data(const AcRealPacked* packed, const int3 vba_start, const int3 dims,
-                   GpuVtxBufHandles out, const bool reverse_y = false)
-{
-    KERNEL_DIMS_PREFIX
-    const int i_packed = threadIdx.x + blockIdx.x * blockDim.x;
-    const int j_packed = threadIdx.y + blockIdx.y * blockDim.y;
-    const int k_packed = threadIdx.z + blockIdx.z * blockDim.z;
-
-    // If within the start-end range (this allows threadblock dims that are not
-    // divisible by end - start)
-    if (i_packed >= dims.x || //
-        j_packed >= dims.y || //
-        k_packed >= dims.z) {
-        return;
-    }
-
-    const int i_unpacked = i_packed + vba_start.x;
-    //reverse_y: halo received across a pole (rows are mirrored)
-    const int j_unpacked = (reverse_y ? dims.y-1-j_packed : j_packed) + vba_start.y;
-    const int k_unpacked = k_packed + vba_start.z;
-
-    const int packed_idx   = i_packed +        //
-                           j_packed * dims.x + //
-                           k_packed * dims.x * dims.y;
-
-    const size_t vtxbuf_offset = dims.x * dims.y * dims.z;
-
-    int i = 0;
-    for (int j = 0; j < NUM_VTXBUF_HANDLES; ++j)
-    {
-      if(is_communicated(static_cast<Field>(j)))
-      {
-        const int unpacked_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_unpacked, j_unpacked, k_unpacked,VAL(vtxbuf_device_dims[j]));
-        ((AcReal*)out.ptr[j])[unpacked_idx] = packed[packed_idx + i * vtxbuf_offset];
-#if AC_LAGRANGIAN_GRID
-      	((AcReal*)out.ptr[j])[unpacked_idx] += lagrangian_correction(j, AC_COORDS, (int3){i_unpacked,j_unpacked,k_unpacked});
-#endif
-      }
-      i += is_communicated(static_cast<Field>(j));
-    }
-    KERNEL_POSTFIX
-}
 
 static __global__ void
 kernel_partial_pack_data_rb(const GpuVtxBufHandles in, const int3 vba_start, const int3 dims,
@@ -489,47 +342,6 @@ kernel_shear_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, cons
 }
 
 static __global__ void
-kernel_partial_unpack_data_rb(GpuVtxBufHandles in, const AcReal* packed,const int3 vba_start, const int3 dims,
-                           size_t num_vtxbufs,
-			   const int3 offset)
-{
-    KERNEL_DIMS_PREFIX
-    const int i_packed = threadIdx.x + blockIdx.x * blockDim.x + offset.x;
-    const int j_packed = threadIdx.y + blockIdx.y * blockDim.y + offset.y;
-    const int k_packed = threadIdx.z + blockIdx.z * blockDim.z + offset.z;
-
-    // If within the start-end range (this allows threadblock dims that are not
-    // divisible by end - start)
-    if (i_packed >= dims.x || //
-        j_packed >= dims.y || //
-        k_packed >= dims.z) {
-        return;
-    }
-
-    const int i_unpacked = 2*i_packed + vba_start.x;
-    const int j_unpacked = 2*j_packed + vba_start.y;
-    const int k_unpacked = 2*k_packed + vba_start.z;
-
-    const int packed_idx   = i_packed +        //
-                             j_packed * dims.x + //
-                             k_packed * dims.x * dims.y;
-
-    const size_t vtxbuf_offset = dims.x * dims.y * dims.z;
-
-    //#pragma unroll
-     for (size_t i = 0; i < num_vtxbufs; ++i)
-     {
-	     const int j = in.field[i];
-    	     const int unpacked_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_unpacked, j_unpacked, k_unpacked,VAL(vtxbuf_device_dims[j]));
-	     ((AcReal*)in.ptr[i])[unpacked_idx] = packed[packed_idx + i * vtxbuf_offset];
-#if AC_LAGRANGIAN_GRID       
-             ((AcReal*)in.ptr[i])[unpacked_idx] += lagrangian_correction(j, AC_COORDS, (int3){i_unpacked, j_unpacked, k_unpacked});
-#endif
-     }
-     KERNEL_POSTFIX
-}
-
-static __global__ void
 kernel_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, const float* single_packed, const __half* half_packed, const int3 vba_start, const int3 dims,
                            size_t num_vtxbufs, const bool reverse_y, const AcPrecision comm_precision)
 {
@@ -599,18 +411,14 @@ acKernelPackDataFull(const cudaStream_t stream, const VertexBufferArray vba, con
                  const Volume dims, AcRealPacked* packed)
 {
     catch_previous_errors_debug(AcKernel(0),"when packing data");
-    (void)stream;
-    const dim3 tpb{32, 8, 1};
-    [[maybe_unused]] const dim3 bpg{(unsigned int)ceil(dims.x / (double)tpb.x),
-                   (unsigned int)ceil(dims.y / (double)tpb.y),
-                   (unsigned int)ceil(dims.z / (double)tpb.z)};
-
-    GpuVtxBufHandles handles;
-    for(int i = 0; i < NUM_VTXBUF_HANDLES; ++i) handles.ptr[i] = vba.on_device.in[i];
-    KERNEL_LAUNCH(kernel_pack_data,bpg,tpb,0,stream)(handles, to_int3(vba_start), to_int3(dims), packed);
-    ERRCHK_CUDA_KERNEL();
-
-    return AC_SUCCESS;
+    //TP: the DSL kernel AC_PACK_FULL (built-in/kernels.h) is launched through acLaunchKernel, which launches its
+    //    contiguous variant (field pointers passed as a single base pointer) if the fields are contiguous in memory.
+    //    It is autotuned per segment shape; acc_runtime.cu always autotunes it locally (no MPI gather), since ranks
+    //    pack their segments asynchronously and in different orders.
+    if (dims.x == 0 || dims.y == 0 || dims.z == 0) return AC_SUCCESS;
+    VertexBufferArray dsl_vba = vba;
+    acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_PACK_FULL, (AcReal*)packed, vba_start, dims);
+    return acLaunchKernel(AC_PACK_FULL, stream, vba_start, vba_start + dims, dsl_vba);
 }
 
 AcResult
@@ -618,17 +426,11 @@ acKernelUnpackDataFull(const cudaStream_t stream, const AcRealPacked* packed, co
                    const Volume dims, VertexBufferArray vba, const bool reverse_y = false)
 {
     catch_previous_errors_debug(AcKernel(0),"when packing data");
-    (void)stream;
-    const dim3 tpb{32, 8, 1};
-    [[maybe_unused]] const dim3 bpg{(unsigned int)ceil(dims.x / (double)tpb.x),
-                   (unsigned int)ceil(dims.y / (double)tpb.y),
-                   (unsigned int)ceil(dims.z / (double)tpb.z)};
-
-    GpuVtxBufHandles handles;
-    for(int i = 0; i < NUM_VTXBUF_HANDLES; ++i) handles.ptr[i] = vba.on_device.in[i];
-    KERNEL_LAUNCH(kernel_unpack_data,bpg,tpb,0,stream)(packed, to_int3(vba_start), to_int3(dims), handles, reverse_y);
-    ERRCHK_CUDA_KERNEL();
-    return AC_SUCCESS;
+    //TP: see acKernelPackDataFull
+    if (dims.x == 0 || dims.y == 0 || dims.z == 0) return AC_SUCCESS;
+    VertexBufferArray dsl_vba = vba;
+    acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_UNPACK_FULL, const_cast<AcReal*>(packed), vba_start, dims, reverse_y);
+    return acLaunchKernel(AC_UNPACK_FULL, stream, vba_start, vba_start + dims, dsl_vba);
 }
 
 
@@ -723,28 +525,6 @@ acKernelUnpackData(const cudaStream_t stream,
     }
     KERNEL_LAUNCH(kernel_partial_unpack_data,bpg,tpb,0,stream)(gpu_handles,packed, single_packed, half_packed, to_int3(vba_start), to_int3(dims), 
                                                         num_vtxbufs, reverse_y, comm_precision);
-    ERRCHK_CUDA_KERNEL();
-    return AC_SUCCESS;
-}
-
-AcResult
-acKernelUnpackDataRB(const cudaStream_t stream, const AcRealPacked* packed,
-                          const Volume vba_start, const Volume dims, VertexBufferArray vba,
-                          const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs,
-			  const int3 offset
-			  )
-{
-    const dim3 tpb{32, 8, 1};
-    [[maybe_unused]] const dim3 bpg{(unsigned int)ceil(dims.x / (double)tpb.x),
-                   (unsigned int)ceil(dims.y / (double)tpb.y),
-                   (unsigned int)ceil(dims.z / (double)tpb.z)};
-    GpuVtxBufHandles gpu_handles;
-    for(size_t i=0; i<num_vtxbufs; ++i)
-    {
-      gpu_handles.field[i] = vtxbufs[i];
-      gpu_handles.ptr[i] = vba.on_device.in[vtxbufs[i]];
-    }
-    KERNEL_LAUNCH(kernel_partial_unpack_data_rb,bpg,tpb,0,stream)(gpu_handles,packed, to_int3(vba_start), to_int3(dims), num_vtxbufs, offset);
     ERRCHK_CUDA_KERNEL();
     return AC_SUCCESS;
 }

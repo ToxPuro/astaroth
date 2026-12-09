@@ -56,12 +56,6 @@ AcResult acKernelPackDataRB(const cudaStream_t stream, const VertexBufferArray v
 			  const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs,
 			  const int3 offset);
 
-AcResult acKernelUnpackDataRB(const cudaStream_t stream, const AcRealPacked* packed,
-                            const Volume vba_start, const Volume dims, VertexBufferArray vba,
-                           const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs,
-			   const int3 offset);
-
-
 AcResult
 acKernelShearUnpackData(const cudaStream_t stream, const AcRealPacked* packed,
                           const Volume vba_start, const Volume dims, VertexBufferArray vba,

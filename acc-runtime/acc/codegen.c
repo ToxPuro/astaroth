@@ -5032,6 +5032,13 @@ gen_kernel_input_params(ASTNode* node, const string_vec* vals, string_vec user_k
 	const int param_index = str_vec_get_index(user_kernel_combinatorial_params[kernel_index],node->buffer);
 	if(param_index < 0)
 	{
+		//TP: same as for the non-optimized kernels: in the analysis the pointer params are NULL so read the stand-in array instead
+		if(type && strstr(type,"*") && gen_mem_accesses)
+		{
+			const char* datatype_scalar = remove_substring_intern(type,MULT_STR);
+			astnode_sprintf(node,"AC_INTERNAL_run_const_%s_array_here",datatype_scalar);
+			return;
+		}
 		if(node->prefix != NULL) fatal("Need prefix to be NULL!\n");
 		astnode_sprintf_prefix(node,"vba.kernel_input_params.%s.",kernel_name);
 		return;
@@ -11268,6 +11275,7 @@ process_precision(ASTNode* node, const ASTNode* root)
   }
 }
 
+void check_uniquenes(const ASTNode* root, const NodeType type, const char* message_name);
 void
 preprocess(ASTNode* root, const bool optimize_input_params)
 {
@@ -11330,6 +11338,11 @@ preprocess(ASTNode* root, const bool optimize_input_params)
   }
 
   gen_calling_info(root);
+
+  get_field_order(root);
+  check_uniquenes(root,NODE_DFUNCTION,"function");
+  check_uniquenes(root,NODE_KFUNCTION,"kernel");
+  check_uniquenes(root,NODE_STENCIL,"stencil");
 }
 
 void
@@ -12539,10 +12552,7 @@ generate(const ASTNode* root_in, FILE* stream, const bool gen_mem_accesses, cons
   arena_pass pass;
   begin_arena_pass(&pass);
   ASTNode* root = astnode_dup(root_in,NULL);
-  get_field_order(root);
-  check_uniquenes(root,NODE_DFUNCTION,"function");
-  check_uniquenes(root,NODE_KFUNCTION,"kernel");
-  check_uniquenes(root,NODE_STENCIL,"stencil");
+
   s_info = read_user_structs(root);
   e_info = read_user_enums(root);
   gen_type_info(root);

@@ -20,6 +20,7 @@
 #include <math.h>
 #include <sys/stat.h>
 
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>  // tbconfig
@@ -58,6 +59,7 @@ typedef void (*Kernel)(const int3, const int3, DeviceVertexBufferArray vba);
 static bool initialized = false;
 static AcBool3 dimension_inactive{};
 static bool no_null_array_checks = false;
+static bool abort_on_non_contiguous_kernel = false;
 static bool uneven_grid_decomp{};
 static int3 raytracing_subblock{};
 static int x_ray_shared_mem_block_size{};
@@ -505,6 +507,15 @@ acRuntimeInit(const AcMeshInfo config)
   dimension_inactive = config[AC_dimension_inactive];
   sparse_autotuning  = config[AC_sparse_autotuning];
   no_null_array_checks = config[AC_no_null_array_checks];
+  abort_on_non_contiguous_kernel = config[AC_abort_on_non_contiguous_kernel];
+#if !AC_CONTIGUOUS_KERNELS
+  if (abort_on_non_contiguous_kernel)
+  {
+	fprintf(stderr, "AC ERROR: AC_abort_on_non_contiguous_kernel is set but Astaroth was built without the contiguous kernel variants (CMake option CONTIGUOUS_KERNELS=ON)\n");
+	fflush(stderr);
+	ERRCHK_ALWAYS(!abort_on_non_contiguous_kernel);
+  }
+#endif
   raytracing_subblock = config[AC_raytracing_block_factors];
   x_ray_shared_mem_block_size = config[AC_x_ray_shared_mem_block_size];
   z_ray_shared_mem_block_size = config[AC_z_ray_shared_mem_block_size];
@@ -549,6 +560,17 @@ compute_kernel_field_accesses()
         || (size_t)k >= AC_SIZE(kernel_input_param_strs)
         || strstr(kernel_input_param_strs[k], "Field") != NULL
         || is_raytracing_kernel(kernel);
+    // The halo packing kernels access exactly the communicated fields and only through vba.in.
+    // (The analysis assumes they access every field, since which fields are communicated is decided by it.)
+    if (kernel == AC_PACK_FULL || kernel == AC_UNPACK_FULL)
+    {
+      for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
+      {
+        accesses[k].in[f]  = vtxbuf_is_communicated[f];
+        accesses[k].out[f] = false;
+      }
+      continue;
+    }
     for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
     {
       if (all_fields)
@@ -580,26 +602,34 @@ get_kernel_field_accesses()
 // base + field*default_field_bytes, i.e. what AcContiguousFieldPointers assumes.
 // Fields that are not accessed are not checked (gaps are allowed).
 static bool
-get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], const bool accessed[], AcContiguousFieldPointers* res)
+get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], const bool accessed[], AcContiguousFieldPointers* res,
+                              const char* side, std::string* reason)
 {
   const AcMeshDims& dims = vba.computational_dims;
   const size_t default_count = (size_t)dims.m1.x*(size_t)dims.m1.y*(size_t)dims.m1.z;
   const intptr_t stride      = (intptr_t)(default_count*sizeof(AcReal));
   intptr_t base = 0;
-  bool base_known = false;
+  int base_field = -1;
+  const auto fail = [&](const int f, const char* why)
+  {
+    if (reason) *reason = std::string(side) + " field " + field_names[f] + " " + why;
+    return false;
+  };
   for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
   {
     if (!accessed[f]) continue;
-    if (ptrs[f] == NULL) return false;
-    if (vba.counts[f] != default_count) return false;
-    if (vtxbuf_precision[f] == AC_SINGLE_PRECISION || vtxbuf_precision[f] == AC_HALF_PRECISION) return false;
+    if (ptrs[f] == NULL) return fail(f, "is NULL");
+    if (vba.counts[f] != default_count) return fail(f, "does not have the default dimensions (AC_mlocal)");
+    if (vtxbuf_precision[f] == AC_SINGLE_PRECISION || vtxbuf_precision[f] == AC_HALF_PRECISION)
+      return fail(f, "is not of the default precision (AcReal)");
     const intptr_t field_base = (intptr_t)ptrs[f] - (intptr_t)f*stride;
-    if (!base_known)
+    if (base_field < 0)
     {
       base = field_base;
-      base_known = true;
+      base_field = f;
     }
-    else if (field_base != base) return false;
+    else if (field_base != base)
+      return fail(f, (std::string("is not contiguous with ") + field_names[base_field]).c_str());
   }
   // base stays NULL if the kernel does not access any field on this side
   res->base = (void*)base;
@@ -607,13 +637,13 @@ get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], 
 }
 
 // Returns true and fills dst if all fields accessed by the kernel are of the default size and contiguous in memory,
-// in which case the contiguous variant of the kernel can be launched.
+// in which case the contiguous variant of the kernel can be launched. If not and reason is given, writes why to it.
 static bool
-get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVertexBufferArrayContiguous* dst)
+get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVertexBufferArrayContiguous* dst, std::string* reason)
 {
   const AcKernelFieldAccesses& accesses = get_kernel_field_accesses()[kernel];
-  if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  &dst->in))  return false;
-  if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, &dst->out)) return false;
+  if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  &dst->in,  "input",  reason)) return false;
+  if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, &dst->out, "output", reason)) return false;
   memcpy(dst->complex_in, vba.on_device.complex_in, sizeof(dst->complex_in));
   dst->kernel_input_params = vba.on_device.kernel_input_params;
   dst->reduce_offset       = vba.on_device.reduce_offset;
@@ -632,7 +662,17 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
   }
 #if AC_CONTIGUOUS_KERNELS
   DeviceVertexBufferArrayContiguous contiguous_vba;
-  const bool contiguous = vba.use_contiguous_kernels && get_contiguous_vba(kernel, vba, &contiguous_vba);
+  const bool contiguous = vba.use_contiguous_kernels && get_contiguous_vba(kernel, vba, &contiguous_vba, NULL);
+  if (vba.use_contiguous_kernels && !contiguous && abort_on_non_contiguous_kernel)
+  {
+	// Recheck to get the reason, only done when aborting so the normal check stays cheap
+	std::string reason;
+	get_contiguous_vba(kernel, vba, &contiguous_vba, &reason);
+	fprintf(stderr, "AC ERROR: AC_abort_on_non_contiguous_kernel is set and kernel %s cannot use its contiguous variant: %s\n",
+	        kernel_names[kernel], reason.c_str());
+	fflush(stderr);
+	ERRCHK_ALWAYS(contiguous);
+  }
 #else
   const bool contiguous = false;
 #endif
@@ -1272,7 +1312,11 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 	  (end.y >=  (int)vba.computational_dims.n1.y) ||
 	  (end.z >=  (int)vba.computational_dims.n1.z);
 
-  const bool parallel_autotuning = !on_halos && AC_MPI_ENABLED && !uneven_grid_decomp;
+  //TP: the packing kernels are launched asynchronously inside halo exchanges, where ranks pack their segments
+  //    in different orders (and some not at all at physical boundaries). A collective gather of the measurements
+  //    could then mismatch or deadlock, so they are always autotuned locally.
+  const bool packing_kernel = kernel == AC_PACK_FULL || kernel == AC_UNPACK_FULL;
+  const bool parallel_autotuning = !on_halos && !packing_kernel && AC_MPI_ENABLED && !uneven_grid_decomp;
   if (parallel_autotuning)
   {
   	const size_t portion = ceil_div(samples.size(),ac_nprocs);

@@ -499,4 +499,11 @@ dconst int3 AC_no_mantle_below_this_size = (int3){0,0,0}
 dconst int3 AC_set_tpb = (int3){0,0,0}
 
 bool AC_no_null_array_checks = false;
+/**
+ * Debugging aid for the contiguous kernel variants (CMake option CONTIGUOUS_KERNELS):
+ * if true, Astaroth aborts when a kernel launch cannot use the contiguous variant
+ * (i.e. a field used by the kernel is not of the default size/precision or not contiguous in memory)
+ * and reports the kernel and the offending field.
+ */
+bool AC_abort_on_non_contiguous_kernel = false;
 bool AC_no_logs = false;
