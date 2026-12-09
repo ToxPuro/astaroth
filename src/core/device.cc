@@ -17,6 +17,7 @@
     along with Astaroth.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <mutex>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,6 +84,27 @@ struct device_s {
     size_t field_writes;
 };
 
+//TP: streams (and the hardware queues they are mapped to) are a limited resource so the streams of the Device API
+//    are created lazily on their first use: device->streams[stream] is null until then.
+//    The common path is a single null check. The creation is guarded by a mutex in case multiple host threads
+//    use the same stream for the first time concurrently.
+static cudaStream_t
+get_stream(const Device device, const Stream stream)
+{
+    ERRCHK_ALWAYS(stream >= 0 && stream < NUM_STREAMS);
+    if (device->streams[stream] != cudaStream_t{}) return device->streams[stream];
+    static std::mutex stream_creation_mutex;
+    std::lock_guard<std::mutex> lock(stream_creation_mutex);
+    if (device->streams[stream] == cudaStream_t{}) {
+        int current_device = 0;
+        ERRCHK_CUDA(acGetDevice(&current_device));
+        ERRCHK_CUDA(acSetDevice(device->id));
+        acStreamCreateWithPriority(&device->streams[stream], cudaStreamNonBlocking, (int)stream);
+        ERRCHK_CUDA(acSetDevice(current_device));
+    }
+    return device->streams[stream];
+}
+
 static void
 fields_written(const Device device)
 {
@@ -106,7 +128,7 @@ acDeviceNotifyFieldsWritten(const Device device)
                            const int3 end)                                                         \
     {                                                                                              \
         ERRCHK_CUDA(acSetDevice(device->id));                                                      \
-        return acKernel_##ID(KernelParameters{device->streams[stream], 0, start, end},             \
+        return acKernel_##ID(KernelParameters{get_stream(device, stream), 0, start, end},             \
                              device->vba);                                                         \
     }
 
@@ -196,7 +218,7 @@ acDeviceLoadUniform(const Device device, const Stream stream, const P param, con
 {
 	ERRCHK_CUDA(acSetDevice(device->id));
 	device->local_config[param] = value;
-	return acLoadUniform(device->streams[stream], param, value);
+	return acLoadUniform(get_stream(device, stream), param, value);
 }
 
 AcMeshInfo
@@ -237,7 +259,7 @@ acDeviceStoreScalarUniform(const Device device, const Stream stream, const AcRea
                            AcReal* value)
 {
     ERRCHK_CUDA(acSetDevice(device->id));
-    return acStoreRealUniform(device->streams[stream], param, value);
+    return acStoreRealUniform(get_stream(device, stream), param, value);
 }
 
 AcResult
@@ -245,7 +267,7 @@ acDeviceStoreVectorUniform(const Device device, const Stream stream, const AcRea
                            AcReal3* value)
 {
     ERRCHK_CUDA(acSetDevice(device->id));
-    return acStoreReal3Uniform(device->streams[stream], param, value);
+    return acStoreReal3Uniform(get_stream(device, stream), param, value);
 }
 
 
@@ -324,7 +346,7 @@ acDeviceStoreUniform(const Device device, const Stream stream, const P param, V*
 		return AC_SUCCESS;
 	}
 	else
-		return acStoreUniform(device->streams[stream], param, value);
+		return acStoreUniform(get_stream(device, stream), param, value);
 }
 #define GEN_DEVICE_STORE_UNIFORM(PARAM_TYPE,VAL_TYPE,VAL_TYPE_UPPER_CASE) \
 	AcResult \
@@ -352,7 +374,7 @@ AcResult
 acDeviceLoadRealReduceRes(const Device device, const Stream stream, const AcRealOutputParam param, const AcReal value)
 {
         ERRCHK_CUDA(acSetDevice(device->id)); 
-	acLoadRealReduceRes(device->streams[stream],param,&value);
+	acLoadRealReduceRes(get_stream(device, stream),param,&value);
 	return AC_SUCCESS;
 }
 
@@ -383,9 +405,9 @@ acDeviceLoadArray(const Device device, const Stream stream, const AcMeshInfo hos
 	if(device->local_config[AC_host_has_row_memory_order])
 	{
 		const auto values = row_to_column_order();
-		return acLoadUniform(device->streams[stream],array,values.get(),get_array_length(array,host_info));
+		return acLoadUniform(get_stream(device, stream),array,values.get(),get_array_length(array,host_info));
 	}
-	return acLoadUniform(device->streams[stream],array,host_info[array], get_array_length(array,host_info));
+	return acLoadUniform(get_stream(device, stream),array,host_info[array], get_array_length(array,host_info));
 }
 
 
@@ -448,7 +470,8 @@ acDeviceSynchronizeStream(const Device device, const Stream stream)
     if (stream == STREAM_ALL) {
 	acDeviceSynchronize();
     }
-    else {
+    //TP: a stream that has not been created yet has nothing to synchronize (see get_stream)
+    else if (device->streams[stream] != cudaStream_t{}) {
         acStreamSynchronize(device->streams[stream]);
     }
     return AC_SUCCESS;
@@ -459,7 +482,7 @@ acDeviceLoadStencil(const Device device, const Stream stream, const Stencil sten
                     const AcReal data[STENCIL_DEPTH][STENCIL_HEIGHT][STENCIL_WIDTH])
 {
     ERRCHK_CUDA(acSetDevice(device->id));
-    return acLoadStencil(stencil, device->streams[stream], data);
+    return acLoadStencil(stencil, get_stream(device, stream), data);
 }
 
 AcResult
@@ -596,8 +619,9 @@ acDeviceCreate(const int id, const AcMeshInfo device_config, Device* device_hand
 #endif
 
     acVerboseLogFromRootProc(ac_pid(), "memusage before create streams= %f MBytes\n", acMemUsage()/1024.0);
+    //TP: the streams are created lazily on their first use (see get_stream)
     for (int i = 0; i < NUM_STREAMS; ++i) {
-        acStreamCreateWithPriority(&device->streams[i], cudaStreamNonBlocking, i);
+        device->streams[i] = cudaStream_t{};
     }
     acVerboseLogFromRootProc(ac_pid(),  "memusage after create streams= %f MBytes\n", acMemUsage()/1024.0);
 
@@ -654,7 +678,7 @@ acDeviceDestroy(Device* device_ptr)
 
     // Concurrency
     for (int i = 0; i < NUM_STREAMS; ++i) {
-        acStreamDestroy(device->streams[i]);
+        if (device->streams[i] != cudaStream_t{}) acStreamDestroy(device->streams[i]);
     }
 
     // Destroy Device
@@ -705,7 +729,7 @@ acDeviceLoadVertexBufferWithOffset(const Device device, const Stream stream, con
     const size_t bytes    = num_vertices * sizeof(src_ptr[0]);
 
     ERRCHK_CUDA(                                                                                  //
-        acMemcpyAsync(dst_ptr, src_ptr, bytes, cudaMemcpyHostToDevice, device->streams[stream]) //
+        acMemcpyAsync(dst_ptr, src_ptr, bytes, cudaMemcpyHostToDevice, get_stream(device, stream)) //
     );
 
     return AC_SUCCESS;
@@ -784,9 +808,9 @@ acDeviceSetVertexBuffer(const Device device, const Stream stream, const VertexBu
 
     // Set both in and out for safety (not strictly needed)
     ERRCHK_CUDA_ALWAYS(acMemcpyAsync(device->vba.on_device.in[handle], data, sizeof(data[0]) * count,
-                                       cudaMemcpyHostToDevice, device->streams[stream]));
+                                       cudaMemcpyHostToDevice, get_stream(device, stream)));
     ERRCHK_CUDA_ALWAYS(acMemcpyAsync(device->vba.on_device.out[handle], data, sizeof(data[0]) * count,
-                                       cudaMemcpyHostToDevice, device->streams[stream]));
+                                       cudaMemcpyHostToDevice, get_stream(device, stream)));
 
     acDeviceSynchronizeStream(device, stream); // Need to synchronize before data_buffer is freed
     return AC_SUCCESS;
@@ -804,7 +828,7 @@ acDeviceFlushOutputBuffers(const Device device, const Stream stream)
     {
     	if(!vtxbuf_is_alive[i]) continue;
         const size_t count = acVertexBufferSize(device->local_config,Field(i));
-        retval |= acKernelFlush(device->streams[stream], (AcReal*)device->vba.on_device.out[i], count, (AcReal)0.0);
+        retval |= acKernelFlush(get_stream(device, stream), (AcReal*)device->vba.on_device.out[i], count, (AcReal)0.0);
     }
 
     return (AcResult)retval;
@@ -828,7 +852,7 @@ acDeviceStoreVertexBufferWithOffset(const Device device, const Stream stream,
     const size_t bytes    = num_vertices * sizeof(src_ptr[0]);
 
     ERRCHK_CUDA(                                                                                  //
-        acMemcpyAsync(dst_ptr, src_ptr, bytes, cudaMemcpyDeviceToHost, device->streams[stream]) //
+        acMemcpyAsync(dst_ptr, src_ptr, bytes, cudaMemcpyDeviceToHost, get_stream(device, stream)) //
     );
 
     return AC_SUCCESS;
@@ -895,7 +919,7 @@ acDeviceTransferVertexBufferWithOffset(const Device src_device, const Stream str
     const size_t bytes    = num_vertices * sizeof(src_ptr[0]);
 
     ERRCHK_CUDA(acMemcpyPeerAsync(dst_ptr, dst_device->id, src_ptr, src_device->id, bytes,
-                                    src_device->streams[stream]));
+                                    get_stream(src_device, stream)));
     return AC_SUCCESS;
 }
 
@@ -946,7 +970,7 @@ acDeviceLaunchKernel(const Device device, const Stream stream, const AcKernel ke
     ERRCHK_CUDA(acSetDevice(device->id));
     //TP: kernels can write auxiliary fields (in == out) in place
     fields_written(device);
-    return acLaunchKernel(kernel, device->streams[stream], start, end, device->vba);
+    return acLaunchKernel(kernel, get_stream(device, stream), start, end, device->vba);
 }
 
 
@@ -964,7 +988,7 @@ acDeviceStoreStencil(const Device device, const Stream stream, const Stencil ste
                      AcReal data[STENCIL_DEPTH][STENCIL_HEIGHT][STENCIL_WIDTH])
 {
     ERRCHK_CUDA(acSetDevice(device->id));
-    return acStoreStencil(stencil, device->streams[stream], data);
+    return acStoreStencil(stencil, get_stream(device, stream), data);
 }
 AcResult
 acDeviceIntegrateSubstep(const Device device, const Stream stream, const int step_number,
@@ -978,7 +1002,7 @@ acDeviceIntegrateSubstep(const Device device, const Stream stream, const int ste
 #ifdef AC_SINGLEPASS_INTEGRATION
     device->vba.on_device.kernel_input_params.singlepass_solve.step_num = step_number;
     device->vba.on_device.kernel_input_params.singlepass_solve.time_params = {dt,current_time};
-    return acLaunchKernel(singlepass_solve, device->streams[stream], start, end, device->vba);
+    return acLaunchKernel(singlepass_solve, get_stream(device, stream), start, end, device->vba);
 #else
     // Two-pass integration with acDeviceIntegrateSubstep works currently
     // only when integrating the whole subdomain
@@ -1001,7 +1025,7 @@ acDeviceIntegrateSubstep(const Device device, const Stream stream, const int ste
 
     device->vba.on_device.kernel_input_params.twopass_solve_intermediate.step_num = AC_SUBSTEP_NUMBER(step_number);
     device->vba.on_device.kernel_input_params.twopass_solve_intermediate.dt = dt;
-    const AcResult res = acLaunchKernel(twopass_solve_intermediate, device->streams[stream], start,
+    const AcResult res = acLaunchKernel(twopass_solve_intermediate, get_stream(device, stream), start,
                                         end, device->vba);
     if (res != AC_SUCCESS)
         return res;
@@ -1011,7 +1035,7 @@ acDeviceIntegrateSubstep(const Device device, const Stream stream, const int ste
 
     device->vba.on_device.kernel_input_params.twopass_solve_final.step_num = step_number;
     device->vba.on_device.kernel_input_params.twopass_solve_final.current_time= current_time;
-    return acLaunchKernel(twopass_solve_final, device->streams[stream], start, end, device->vba);
+    return acLaunchKernel(twopass_solve_final, get_stream(device, stream), start, end, device->vba);
 #endif
 #else
     (void)device;      // Unused
@@ -1140,7 +1164,7 @@ AcResult
 acDevicePrintProfiles(const Device device)
 {
     // int3 multigpu_offset;
-    // acStoreInt3Uniform(device->streams[STREAM_DEFAULT], AC_multigpu_offset, &multigpu_offset);
+    // acStoreInt3Uniform(get_stream(device, STREAM_DEFAULT), AC_multigpu_offset, &multigpu_offset);
     // printf("%d, %d, %d\n", multigpu_offset.x, multigpu_offset.y, multigpu_offset.z);
     // printf("Num profiles: %zu\n", NUM_PROFILES);
     for (int i = 0; i < NUM_PROFILES; ++i) {
@@ -1164,7 +1188,7 @@ acDeviceVolumeCopy(const Device device, const Stream stream,                    
 {
     ERRCHK_CUDA(acSetDevice(device->id));
     fields_written(device);
-    return acKernelVolumeCopy(device->streams[stream], in, in_offset, in_volume, out, out_offset,
+    return acKernelVolumeCopy(get_stream(device, stream), in, in_offset, in_volume, out, out_offset,
                               out_volume);
 }
 
@@ -1175,7 +1199,7 @@ acDeviceResetMesh(const Device device, const Stream stream)
     ERRCHK_CUDA(acSetDevice(device->id));
     fields_written(device);
     acDeviceSynchronizeStream(device, stream);
-    return acVBAReset(device->streams[stream], &device->vba);
+    return acVBAReset(get_stream(device, stream), &device->vba);
 }
 acKernelInputParams*
 acDeviceGetKernelInputParamsObject(const Device device)
@@ -1307,7 +1331,7 @@ acDeviceTest(const Device device)
             .w = w,
         };
 
-        acReindex(device->streams[STREAM_DEFAULT], device->vba.on_device.in[basic_fields[w]], in_offset,
+        acReindex(get_stream(device, STREAM_DEFAULT), device->vba.on_device.in[basic_fields[w]], in_offset,
                   in_volume, buffer.data, out_offset, out_volume, block_volume);
     }
     const AcIndex out_offset = {
@@ -1316,7 +1340,7 @@ acDeviceTest(const Device device)
         .z = 0,
         .w = 0,
     };
-    acMapCross(device->streams[STREAM_DEFAULT], device->vba, in_offset, in_volume, buffer.data,
+    acMapCross(get_stream(device, STREAM_DEFAULT), device->vba, in_offset, in_volume, buffer.data,
                out_offset, out_volume, block_volume);
 
     ///-------- TESTING START
@@ -1361,14 +1385,14 @@ acDeviceTest(const Device device)
     ///-------- TESTING END
 
     const size_t num_segments = num_blocks * out_volume.z;
-    // acSegmentedReduce(device->streams[STREAM_DEFAULT], buffer.data, count, num_segments,
+    // acSegmentedReduce(get_stream(device, STREAM_DEFAULT), buffer.data, count, num_segments,
     //                   device->vba.on_device.profiles.in[0]);
     // acDeviceSynchronize();
 
     // Test
     const size_t segment_size = count / num_segments;
     AcBuffer d_profiles       = acBufferCreate(num_segments, true);
-    acSegmentedReduce(device->streams[STREAM_DEFAULT], buffer.data, count, num_segments,
+    acSegmentedReduce(get_stream(device, STREAM_DEFAULT), buffer.data, count, num_segments,
                       d_profiles.data);
     AcBuffer h_profiles = acBufferCreate(num_segments, false);
     acBufferMigrate(d_profiles, &h_profiles);
@@ -1413,7 +1437,7 @@ acDeviceReduceScalNoPostProcessing(const Device device, const Stream stream, con
     const Volume start = acGetMinNN(device->local_config);
     const Volume end   = acGetMaxNN(device->local_config);
 
-    *result = acKernelReduceScal(device->streams[stream], reduction, vtxbuf_handle,
+    *result = acKernelReduceScal(get_stream(device, stream), reduction, vtxbuf_handle,
                                  start, end, AC_default_real_output, device->vba);
     return AC_SUCCESS;
 }
@@ -1460,7 +1484,7 @@ acDeviceReduceVecNoPostProcessing(const Device device, const Stream stream, cons
     const Volume start = acGetMinNN(device->local_config);
     const Volume end   = acGetMaxNN(device->local_config);
 
-    *result = acKernelReduceVec(device->streams[stream], reduction, start, end, {vtxbuf0,vtxbuf1,vtxbuf2},device->vba,
+    *result = acKernelReduceVec(get_stream(device, stream), reduction, start, end, {vtxbuf0,vtxbuf1,vtxbuf2},device->vba,
                                 AC_default_real_output);
     return AC_SUCCESS;
 }
@@ -1494,7 +1518,7 @@ acDeviceReduceVecScalNoPostProcessing(const Device device, const Stream stream,
     const Volume start = acGetMinNN(device->local_config);
     const Volume end   = acGetMaxNN(device->local_config);
 
-    *result = acKernelReduceVecScal(device->streams[stream], reduction, start, end,
+    *result = acKernelReduceVecScal(get_stream(device, stream), reduction, start, end,
 		    		    {vtxbuf0,vtxbuf1,vtxbuf2,vtxbuf3},
 				    device->vba,
                                     AC_default_real_output);
@@ -1529,7 +1553,7 @@ acDeviceReduceXY(const Device device, const Stream stream, const Field field,
             const Volume start    = (Volume){dims.n0.x, dims.n0.y, k};
             const Volume end      = (Volume){dims.n1.x, dims.n1.y, k + 1};
             const size_t nxy    = (end.x - start.x) * (end.y - start.y);
-            const AcReal result = AcReal(1. / nxy) * acKernelReduceScal(device->streams[stream],
+            const AcReal result = AcReal(1. / nxy) * acKernelReduceScal(get_stream(device, stream),
                                                                   reduction, field,
                                                                   start, end,
 								  AC_default_real_output,
@@ -1607,7 +1631,7 @@ acDeviceReduceXYAverages(const Device device, const Stream stream)
             .z = 0,
             .w = w,
         };
-        acReindex(device->streams[STREAM_DEFAULT], //
+        acReindex(get_stream(device, STREAM_DEFAULT), //
                   device->vba.in[reindex_fields[w]], in_offset,
                   in_shape, //
                   buffer.data, buffer_offset, buffer_shape, block_shape);
@@ -1619,7 +1643,7 @@ acDeviceReduceXYAverages(const Device device, const Stream stream)
     //     .z = 0,
     //     .w = 0,
     // };
-    // acReindexCross(device->streams[STREAM_DEFAULT],  //
+    // acReindexCross(get_stream(device, STREAM_DEFAULT),  //
     //                device->vba, in_offset, in_shape, //
     //                buffer.data, buffer_offset, buffer_shape, block_shape);
 
@@ -1628,7 +1652,7 @@ acDeviceReduceXYAverages(const Device device, const Stream stream)
     // in the input buffer must be the same as desired for the ordering of
     // profiles in the output array.
     const size_t num_segments = buffer_shape.z * buffer_shape.w;
-    acSegmentedReduce(device->streams[STREAM_DEFAULT], //
+    acSegmentedReduce(get_stream(device, STREAM_DEFAULT), //
                       buffer.data, buffer_size, num_segments, device->vba.on_device.profiles.in[0]);
 
     // NOTE: Revisit this
@@ -1660,7 +1684,7 @@ acDeviceReduceAverages(const Device device, const Stream stream, const Profile p
     return acReduceProfile(prof,
 			   device->vba.profile_reduce_buffers[prof],
 			   device->vba.on_device.profiles.in[prof],
-			   device->streams[stream]
+			   get_stream(device, stream)
 		    );
 }
 
@@ -1677,7 +1701,7 @@ acDeviceTransposeBase(const Device device, const Stream stream, const AcMeshOrde
 {
     const AcMeshDims dims = acGetMeshDims(device->local_config);
     AcBuffer res = acBufferCreate(acGetTransposeBufferShape(order,dims.m1),true);
-    acTranspose(order,src,res.data, dims.m1, device->streams[stream]);
+    acTranspose(order,src,res.data, dims.m1, get_stream(device, stream));
     return res;
 }
 
@@ -1858,7 +1882,7 @@ acDeviceFFTR2HermitianPlanarBatched(const Device device, const Field src_start, 
 				(AcReal*)device->vba.on_device.in[real_dst_start],
 				(AcReal*)device->vba.on_device.in[imag_dst_start],
 				batch_size,
-				device->streams[stream]
+				get_stream(device, stream)
 			);
 }
 
