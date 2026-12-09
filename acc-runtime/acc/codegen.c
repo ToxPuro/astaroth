@@ -9014,7 +9014,8 @@ flow_type_info_base(ASTNode* node, const struct hashmap_s func_return_types, con
         if(node->type & NODE_GLOBAL_DECLARATION) return res;
 	if(node->type & NODE_FUNCTION)
 	{
-  		const unsigned initial_size = 2000;
+		//Created for every function on every call so start small, the hashmap grows if a function has more variables
+  		const unsigned initial_size = 64;
 		struct hashmap_s types;
   		hashmap_create(initial_size, &types);
 		int new_index = index;
