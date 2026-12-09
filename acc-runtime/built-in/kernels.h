@@ -218,3 +218,74 @@ utility Kernel AC_MULTIPLY_INPLACE_COMPLEX_FLOAT(const float val, complex_float[
 }
 
 
+
+//TP: DSL versions of the full halo pack/unpack kernels (all communicated fields, see kernel_pack_data and
+//    kernel_unpack_data in src/core/kernels/packing.cuh). Launched by acKernelPackDataFull/acKernelUnpackDataFull
+//    over the halo segment [segment_start, segment_start + segment_dims).
+//    Being DSL kernels they get the contiguous variant (single base pointer for the fields) automatically.
+//    The packed buffer holds the communicated fields in Field enum order, each segment_dims sized.
+utility Kernel AC_PACK_FULL(real[] packed, Volume segment_start, Volume segment_dims)
+{
+    const int i_packed = vertexIdx.x - segment_start.x
+    const int j_packed = vertexIdx.y - segment_start.y
+    const int k_packed = vertexIdx.z - segment_start.z
+    const int packed_idx = i_packed + j_packed*segment_dims.x + k_packed*segment_dims.x*segment_dims.y
+    const int segment_size = segment_dims.x*segment_dims.y*segment_dims.z
+    const int k_unpacked = coarse_z_src(vertexIdx.y, vertexIdx.z, segment_start.z, segment_dims.z)
+    int i = 0
+    for field in 0:NUM_VTXBUF_HANDLES
+    {
+        if(is_communicated(Field(field)))
+        {
+            const Field f = Field(field)
+            packed[packed_idx + i*segment_size] = f[vertexIdx.x][vertexIdx.y][k_unpacked]
+            i += 1
+        }
+    }
+}
+
+//TP: reverse_y: halo received across a pole (the rows are mirrored)
+utility Kernel AC_UNPACK_FULL(const real[] packed, Volume segment_start, Volume segment_dims, bool reverse_y)
+{
+    const int i_packed = vertexIdx.x - segment_start.x
+    int j_packed = vertexIdx.y - segment_start.y
+    if(reverse_y)
+    {
+        j_packed = segment_dims.y - 1 - j_packed
+    }
+    const int k_packed = vertexIdx.z - segment_start.z
+    const int packed_idx = i_packed + j_packed*segment_dims.x + k_packed*segment_dims.x*segment_dims.y
+    const int segment_size = segment_dims.x*segment_dims.y*segment_dims.z
+    int i = 0
+    for field in 0:NUM_VTXBUF_HANDLES
+    {
+        if(is_communicated(Field(field)))
+        {
+            const Field f = Field(field)
+            real unpacked_value = packed[packed_idx + i*segment_size]
+#if AC_LAGRANGIAN_GRID
+            //TP: the coordinate fields are not periodic: on the boundary processes the halo values
+            //    received from across the periodic boundary are shifted by the domain length
+            if(f == AC_COORDS.x && (AC_domain_coordinates.x == 0 || AC_domain_coordinates.x == AC_domain_decomposition.x-1))
+            {
+                if(vertexIdx.x >= AC_nlocal_max.x) unpacked_value += AC_len.x
+                if(vertexIdx.x <  AC_nmin.x)       unpacked_value -= AC_len.x
+            }
+            if(f == AC_COORDS.y && (AC_domain_coordinates.y == 0 || AC_domain_coordinates.y == AC_domain_decomposition.y-1))
+            {
+                if(vertexIdx.y >= AC_nlocal_max.y) unpacked_value += AC_len.y
+                if(vertexIdx.y <  AC_nmin.y)       unpacked_value -= AC_len.y
+            }
+#if TWO_D == 0
+            if(f == AC_COORDS.z && (AC_domain_coordinates.z == 0 || AC_domain_coordinates.z == AC_domain_decomposition.z-1))
+            {
+                if(vertexIdx.z >= AC_nlocal_max.z) unpacked_value += AC_len.z
+                if(vertexIdx.z <  AC_nmin.z)       unpacked_value -= AC_len.z
+            }
+#endif
+#endif
+            f[vertexIdx.x][vertexIdx.y][vertexIdx.z] = unpacked_value
+            i += 1
+        }
+    }
+}
