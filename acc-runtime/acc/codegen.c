@@ -308,6 +308,8 @@ static int* written_fields           = NULL;
 static int* read_fields              = NULL;
 static int* read_profiles            = NULL;
 static int* reduced_profiles         = NULL;
+static int* written_profiles         = NULL;
+static int* profile_has_stencil_op   = NULL;
 static int* reduced_reals            = NULL;
 static int* reduced_ints             = NULL;
 static int* reduced_floats           = NULL;
@@ -607,6 +609,7 @@ bool is_allocating_type(const char* type)
 	return consists_of_types(get_allocating_types(),type);
 }
 static int_vec user_remappings = VEC_INITIALIZER; 
+static bool analysis_finds_profile_dead(const size_t original_index);
 static int 
 add_symbol_base(const NodeType type, const char** tqualifiers, size_t n_tqualifiers, const char* tspecifier,
            const char* id, const char* postfix)
@@ -659,6 +662,19 @@ add_symbol_base(const NodeType type, const char** tqualifiers, size_t n_tqualifi
 
 
   ++num_symbols[current_nest];
+  const bool is_global_profile = tspecifier && current_nest == 0 && strstr(tspecifier,"Profile<");
+  if(is_global_profile)
+  {
+	//TP: a profile is dead under the same rules as a field (see below), the index of the profile
+	//    in the analysis results is its index in declaration order
+	if(!has_optimization_info()) return num_symbols[current_nest]-1;
+	size_t profile_index = 0;
+	for(size_t i = 0; i+1 < num_symbols[current_nest]; ++i)
+		profile_index += (symbol_table[i].tspecifier && strstr(symbol_table[i].tspecifier,"Profile<"));
+	if(analysis_finds_profile_dead(profile_index) && ALLOW_DEAD_VARIABLES)
+		push(&symbol_table[num_symbols[current_nest]-1].tqualifiers, DEAD_STR);
+  	return num_symbols[current_nest]-1;
+  }
   const bool is_global_field = tspecifier && tspecifier == FIELD_STR && current_nest == 0;
   if(!is_global_field) return num_symbols[current_nest]-1;
 
@@ -827,6 +843,7 @@ symboltable_reset(void)
   add_symbol(NODE_VARIABLE_ID, const_tq, 1, INT_STR, intern("INT_MAX"));
   add_symbol(NODE_FUNCTION_ID, NULL, 0, NULL, intern("NUM_FIELDS"));
   add_symbol(NODE_FUNCTION_ID, NULL, 0, NULL, intern("NUM_PROFILES"));
+  add_symbol(NODE_FUNCTION_ID, NULL, 0, NULL, intern("NUM_ALL_PROFILES"));
   add_symbol(NODE_FUNCTION_ID, NULL, 0, NULL, intern("NUM_VTXBUF_HANDLES"));
   add_symbol(NODE_FUNCTION_ID, NULL, 0, NULL, intern("NUM_ALL_FIELDS"));
 
@@ -3169,6 +3186,71 @@ count_profiles()
   for(size_t i = 0; i < prof_types.size; ++i)
 	  res += count_symbols(prof_types.data[i]);
   return res;
+}
+
+//TP: a profile is dead if its existence does not have any observable effect on the DSL computation:
+//    no kernel reads it, reduces to it, writes to it or calls stencils on it.
+//    The same rules as for fields (see add_symbol): utility kernels do not count, their accesses to dead profiles are ignored
+//    (see the profile accessors in stencilgen.c). original_index is the index of the profile in declaration order,
+//    which is the order of the analysis results.
+static bool
+analysis_finds_profile_dead(const size_t original_index)
+{
+	if(!has_optimization_info() || !OPTIMIZE_FIELDS) return false;
+	if(!written_profiles || !profile_has_stencil_op) return false;
+	for(size_t k = 0; k < num_kernels; ++k)
+	{
+		if(skip_kernel_in_analysis[k]) continue;
+		const size_t i = original_index + num_profiles*k;
+		if(read_profiles[i] || reduced_profiles[i] || written_profiles[i] || profile_has_stencil_op[i]) return false;
+	}
+	return true;
+}
+//TP: like for fields the deadness is recorded as the dead type qualifier of the profile (in add_symbol)
+static bool
+profile_is_dead(const size_t original_index)
+{
+	if(!has_optimization_info()) return false;
+	size_t profile_index = 0;
+	for (size_t i = 0; i < num_symbols[0]; ++i)
+	{
+		if(!symbol_table[i].tspecifier || !strstr(symbol_table[i].tspecifier,"Profile<")) continue;
+		if(profile_index++ == original_index) return str_vec_contains(symbol_table[i].tqualifiers,DEAD_STR);
+	}
+	return false;
+}
+
+//TP: the symbol table indexes of the profiles in declaration order
+static int_vec
+get_profile_symbols()
+{
+	string_vec prof_types = get_prof_types();
+	int_vec res = VEC_INITIALIZER;
+	for (size_t i = 0; i < num_symbols[0]; ++i)
+		if(str_vec_contains(prof_types,symbol_table[i].tspecifier)) push_int(&res,i);
+	free_str_vec(&prof_types);
+	return res;
+}
+
+//TP: the Profile enum order as declaration-order indexes: the alive profiles followed by the dead ones (same as for fields).
+//    This way 0:NUM_PROFILES loops over the alive profiles and the dead ones need no storage.
+static int_vec
+get_profile_order()
+{
+	const int_vec symbols = get_profile_symbols();
+	int_vec res = VEC_INITIALIZER;
+	for(size_t i = 0; i < symbols.size; ++i) if(!profile_is_dead(i)) push_int(&res,i);
+	for(size_t i = 0; i < symbols.size; ++i) if(profile_is_dead(i))  push_int(&res,i);
+	int_vec tmp = symbols;
+	free_int_vec(&tmp);
+	return res;
+}
+static size_t
+count_alive_profiles()
+{
+	size_t res = 0;
+	for(size_t i = 0; i < count_profiles(); ++i) res += !profile_is_dead(i);
+	return res;
 }
 
 const char*
@@ -7362,7 +7444,24 @@ gen_field_info(FILE* fp)
   	}
   	gen_enums(fp_enums,RAYTRACE_STR,"ray_","NUM_RAYS","AcRay");
   	gen_enums(fp_enums,KERNEL_STR,"","NUM_KERNELS","AcKernel");
-  	gen_enums_variadic(fp_enums,prof_types,"","NUM_PROFILES","Profile");
+  	//TP: dead profiles are moved to the end like dead fields: NUM_PROFILES is the number of alive profiles
+  	//    profile_remappings[i] is the declaration-order index of the i'th profile (the index in the analysis results)
+  	{
+  		const int_vec profile_symbols = get_profile_symbols();
+  		const int_vec profile_order   = get_profile_order();
+  		fprintf(fp_enums, "typedef enum{");
+  		for(size_t i = 0; i < profile_order.size; ++i)
+  			fprintf(fp_enums, "%s,",symbol_table[profile_symbols.data[profile_order.data[i]]].identifier);
+  		fprintf(fp_enums, "NUM_ALL_PROFILES} Profile;\n");
+  		fprintf(fp_enums, "#define NUM_PROFILES (%zu)\n",count_alive_profiles());
+  		fprintf(fp_enums, "#define NUM_DEAD_PROFILES (%zu)\n",profile_order.size-count_alive_profiles());
+  		fprintf(fp_enums, "static const int profile_remappings[NUM_ALL_PROFILES+1] __attribute__((unused)) = {");
+  		for(size_t i = 0; i < profile_order.size; ++i)
+  			fprintf(fp_enums, "%d,",profile_order.data[i]);
+  		fprintf(fp_enums, "-1};\n");
+  		int_vec tmp = profile_symbols; free_int_vec(&tmp);
+  		tmp = profile_order; free_int_vec(&tmp);
+  	}
   	fprintf(fp_enums, "typedef enum {");
   	for(size_t i = 0; i < num_of_fields; ++i)
   	        fprintf(fp_enums,"%s,",field_names.data[i]);
@@ -7571,38 +7670,6 @@ gen_user_defines(const ASTNode* root_in, const char* out)
 
 
 
-  {
-	FILE* stream = fopen("profiles_info.h","w");
-  	fprintf(stream,"static AcProfileType prof_types[NUM_PROFILES+1] = {");
-  	for (size_t i = 0; i < num_symbols[current_nest]; ++i)
-	  if(str_vec_contains(prof_types,symbol_table[i].tspecifier))
-  	  {
-  	          if(symbol_table[i].tspecifier == intern("Profile<X>"))
-  	      		    fprintf(stream,"PROFILE_X");
-  	          else if(symbol_table[i].tspecifier == intern("Profile<Y>"))
-  	      		    fprintf(stream,"PROFILE_Y");
-  	          else if(symbol_table[i].tspecifier == intern("Profile<Z>"))
-  	      		    fprintf(stream,"PROFILE_Z");
-  	          else if(symbol_table[i].tspecifier == intern("Profile<XY>"))
-  	      		    fprintf(stream,"PROFILE_XY");
-  	          else if(symbol_table[i].tspecifier == intern("Profile<XZ>"))
-  	      		    fprintf(stream,"PROFILE_XZ");
-  	          else if(symbol_table[i].tspecifier == intern("Profile<YX>"))
-  	      		    fprintf(stream,"PROFILE_YX");
-  	          else if(symbol_table[i].tspecifier == intern("Profile<YZ>"))
-  	      		    fprintf(stream,"PROFILE_YZ");
-  	          else if(symbol_table[i].tspecifier == intern("Profile<ZX>"))
-  	      		    fprintf(stream,"PROFILE_ZX");
-  	          else if(symbol_table[i].tspecifier == intern("Profile<ZY>"))
-  	      		    fprintf(stream,"PROFILE_ZY");
-  	          else
-  	          	fatal("Unknown profile type for: %s\n",symbol_table[i].identifier);
-		  fprintf(stream,",");
-  	  }
-	//TP: pad by one to get rid of compiler warnings
-  	fprintf(stream,"PROFILE_X};\n");
-	fclose(stream);
-  }
 
 
   {
@@ -7679,7 +7746,7 @@ gen_user_defines(const ASTNode* root_in, const char* out)
   gen_names("stencil",STENCIL_STR,fp);
   gen_names("ray",RAYTRACE_STR,fp);
   gen_names("kernel",KERNEL_STR,fp);
-  gen_names_variadic("profile",prof_types,fp);
+
   //TP: field names have to be generated differently since they might get reorder because of dead fields
   fprintf(fp,"\n#include \"field_names.h\"\n");
 
@@ -7755,7 +7822,6 @@ gen_user_defines(const ASTNode* root_in, const char* out)
   }
   fclose(fp_device);
 
-  const size_t num_real_outputs = count_variables(REAL_STR,OUTPUT_STR);
 
 #if AC_DOUBLE_PRECISION
   fprintf(fp,"\n#define  NUM_OUTPUTS (NUM_REAL_OUTPUTS+NUM_INT_OUTPUTS+NUM_FLOAT_OUTPUTS+NUM_PROFILES)\n");
@@ -7763,8 +7829,6 @@ gen_user_defines(const ASTNode* root_in, const char* out)
   fprintf(fp,"\n#define  NUM_OUTPUTS (NUM_REAL_OUTPUTS+NUM_INT_OUTPUTS+NUM_PROFILES)\n");
 #endif
   fprintf(fp,"\n#define  PROF_SCRATCHPAD_INDEX(PROF) (NUM_REAL_OUTPUTS+PROF)\n");
-  const size_t num_real_scratchpads = num_profiles+num_real_outputs;
-  fprintf(fp,"\n#define  NUM_REAL_SCRATCHPADS (%zu)\n",num_real_scratchpads);
  
   const size_t num_dconsts = count_variables(NULL,DCONST_STR);
   fprintf(fp,"\n#define NUM_DCONSTS (%zu)\n",num_dconsts);
@@ -11885,17 +11949,17 @@ gen_stencils(const bool gen_mem_accesses, const bool optimize_mem_accesses, FILE
 
     fprintf(tmp,
             "static int "
-            "previous_accessed [NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES] __attribute__((unused)) = {");
+            "previous_accessed [NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES] __attribute__((unused)) = {");
     print_nested_ones(tmp,1,num_kernels,num_fields+num_profiles,2);
     fprintf(tmp, "};\n");
 
-    print_uniform_3d_int_array(tmp,"incoming_ray_value_accessed","[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_RAYS+1]",
+    print_uniform_3d_int_array(tmp,"incoming_ray_value_accessed","[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1]",
 		    num_kernels,num_fields+num_profiles,num_rays+1,0);
 
-    print_uniform_3d_int_array(tmp,"outgoing_ray_value_accessed","[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_RAYS+1]",
+    print_uniform_3d_int_array(tmp,"outgoing_ray_value_accessed","[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1]",
 		    num_kernels,num_fields+num_profiles,num_rays+1,0);
 
-    print_uniform_3d_int_array(tmp,"stencils_accessed","[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_STENCILS]",
+    print_uniform_3d_int_array(tmp,"stencils_accessed","[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_STENCILS]",
 		    num_kernels,num_fields+num_profiles,num_stencils,AC_STENCIL_CALL);
 
     // No info about which fields the PairSum stencils are called on (OPTIMIZE_MEM_ACCESSES is required for them)
@@ -11922,19 +11986,19 @@ gen_stencils(const bool gen_mem_accesses, const bool optimize_mem_accesses, FILE
 
     fprintf(tmp,
             "static int "
-            "write_called_profile [NUM_KERNELS][NUM_PROFILES+1] __attribute__((unused)) = {");
+            "write_called_profile [NUM_KERNELS][NUM_ALL_PROFILES+1] __attribute__((unused)) = {");
     print_nested_ones(tmp,1,num_kernels,num_profiles+1,2);
     fprintf(tmp, "};\n");
 
     fprintf(tmp,
             "static int "
-            "reduced_profiles [NUM_KERNELS][NUM_PROFILES+1] __attribute__((unused)) = {");
+            "reduced_profiles [NUM_KERNELS][NUM_ALL_PROFILES+1] __attribute__((unused)) = {");
     print_nested_ones(tmp,1,num_kernels,num_profiles+1,2);
     fprintf(tmp, "};\n");
 
     fprintf(tmp,
             "static int "
-            "read_profiles [NUM_KERNELS][NUM_PROFILES+1] __attribute__((unused)) = {");
+            "read_profiles [NUM_KERNELS][NUM_ALL_PROFILES+1] __attribute__((unused)) = {");
     print_nested_ones(tmp,1,num_kernels,num_profiles+1,2);
     fprintf(tmp, "};\n");
 
@@ -12271,6 +12335,67 @@ generate_fields_info(const ASTNode* root)
 {
           FILE* fp = fopen("fields_info.h","w");
           gen_field_info(fp);
+	  //TP: the info depending on the Profile enum order is generated here and not in user_defines.h
+	  //    since like the Field order it changes once the dead profiles are known (user_defines.h is generated only once)
+	  {
+	  string_vec prof_types = get_prof_types();
+  {
+	FILE* stream = fopen("profiles_info.h","w");
+  	//TP: in Profile enum order (alive profiles first, see get_profile_order)
+  	fprintf(stream,"static AcProfileType prof_types[NUM_ALL_PROFILES+1] = {");
+  	const int_vec profile_symbols = get_profile_symbols();
+  	int_vec profile_order   = get_profile_order();
+  	for (size_t profile = 0; profile < profile_order.size; ++profile)
+  	  {
+  	          const size_t i = profile_symbols.data[profile_order.data[profile]];
+  	          if(symbol_table[i].tspecifier == intern("Profile<X>"))
+  	      		    fprintf(stream,"PROFILE_X");
+  	          else if(symbol_table[i].tspecifier == intern("Profile<Y>"))
+  	      		    fprintf(stream,"PROFILE_Y");
+  	          else if(symbol_table[i].tspecifier == intern("Profile<Z>"))
+  	      		    fprintf(stream,"PROFILE_Z");
+  	          else if(symbol_table[i].tspecifier == intern("Profile<XY>"))
+  	      		    fprintf(stream,"PROFILE_XY");
+  	          else if(symbol_table[i].tspecifier == intern("Profile<XZ>"))
+  	      		    fprintf(stream,"PROFILE_XZ");
+  	          else if(symbol_table[i].tspecifier == intern("Profile<YX>"))
+  	      		    fprintf(stream,"PROFILE_YX");
+  	          else if(symbol_table[i].tspecifier == intern("Profile<YZ>"))
+  	      		    fprintf(stream,"PROFILE_YZ");
+  	          else if(symbol_table[i].tspecifier == intern("Profile<ZX>"))
+  	      		    fprintf(stream,"PROFILE_ZX");
+  	          else if(symbol_table[i].tspecifier == intern("Profile<ZY>"))
+  	      		    fprintf(stream,"PROFILE_ZY");
+  	          else
+  	          	fatal("Unknown profile type for: %s\n",symbol_table[i].identifier);
+		  fprintf(stream,",");
+  	  }
+  	free_int_vec(&profile_order);
+  	{int_vec tmp = profile_symbols; free_int_vec(&tmp);}
+	//TP: pad by one to get rid of compiler warnings
+  	fprintf(stream,"PROFILE_X};\n");
+	fclose(stream);
+  }
+  {
+	//TP: in Profile enum order (alive profiles first, see get_profile_order)
+	const int_vec profile_symbols = get_profile_symbols();
+	int_vec profile_order   = get_profile_order();
+	fprintf(fp,"static const char* profile_names[] __attribute__((unused)) = {");
+	for(size_t i = 0; i < profile_order.size; ++i)
+  		fprintf(fp, "\"%s\",", symbol_table[profile_symbols.data[profile_order.data[i]]].identifier);
+	fprintf(fp,"\"padding\",");
+	fprintf(fp,"};\n");
+  	free_int_vec(&profile_order);
+  	{int_vec tmp = profile_symbols; free_int_vec(&tmp);}
+  }
+	  free_str_vec(&prof_types);
+	  }
+	  {
+	  //TP: dead profiles (at the end of the Profile enum) need no reduction scratchpads
+	  const size_t num_real_outputs = count_variables(REAL_STR,OUTPUT_STR);
+	  const size_t num_real_scratchpads = count_alive_profiles()+num_real_outputs;
+	  fprintf(fp,"\n#define  NUM_REAL_SCRATCHPADS (%zu)\n",num_real_scratchpads);
+	  }
 
 	  string_vec field_halos = get_field_halos(root);
 
@@ -13037,6 +13162,16 @@ generate_mem_accesses(void)
   fp = fopen("user_reduced_profiles.bin","rb");
   reduced_profiles  = (int*)malloc(num_kernels*num_profiles*sizeof(int));
   reading_successful &= fread_errchk(reduced_profiles, sizeof(int), num_kernels*num_profiles, fp);
+  fclose(fp);
+
+  fp = fopen("user_written_profiles.bin","rb");
+  written_profiles  = (int*)malloc(num_kernels*num_profiles*sizeof(int));
+  reading_successful &= fread_errchk(written_profiles, sizeof(int), num_kernels*num_profiles, fp);
+  fclose(fp);
+
+  fp = fopen("user_profile_has_stencil_op.bin","rb");
+  profile_has_stencil_op = (int*)malloc(num_kernels*num_profiles*sizeof(int));
+  reading_successful &= fread_errchk(profile_has_stencil_op, sizeof(int), num_kernels*num_profiles, fp);
   fclose(fp);
 
   fp = fopen("user_reduced_reals.bin","rb");

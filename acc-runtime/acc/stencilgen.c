@@ -237,7 +237,7 @@ z_block_loop_before_y(const int curr_kernel)
 	int reductions_across_z = 0;
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
-		if(!reduced_profiles[curr_kernel][i]) continue;
+		if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
 		reductions_across_y += (prof_types[i] == PROFILE_XZ || prof_types[i] == PROFILE_ZX || prof_types[i] == PROFILE_Z);
 		reductions_across_z += (prof_types[i] == PROFILE_YX || prof_types[i] == PROFILE_XY || prof_types[i] == PROFILE_Y);
 	}
@@ -250,7 +250,7 @@ get_num_reduced_profiles(const AcProfileType prof_type, const int kernel)
 {
 	int res = 0;
     	for(int i = 0; i < NUM_PROFILES; ++i)
-	    res += (reduced_profiles[kernel][i] && prof_types[i] == prof_type);
+	    res += (reduced_profiles[kernel][profile_remappings[i]] && prof_types[i] == prof_type);
 	return res;
 }
 
@@ -656,7 +656,7 @@ gen_kernel_block_loops(const int curr_kernel)
 	{
 		for(int i = 0; i < NUM_PROFILES; ++i)
 		{
-			if(!reduced_profiles[curr_kernel][i]) continue;
+			if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
 			if(prof_types[i] == PROFILE_X)
 				printf("AcReal %s_reduce_output = 0.0;",profile_names[i]);
 		}
@@ -664,7 +664,7 @@ gen_kernel_block_loops(const int curr_kernel)
 
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
-		if(!reduced_profiles[curr_kernel][i]) continue;
+		if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
 		if(!z_before && (prof_types[i] == PROFILE_XZ || prof_types[i] == PROFILE_ZX || prof_types[i] == PROFILE_Z))
 			printf("AcReal %s_reduce_output[16]{};",profile_names[i]);
 		if(z_before && (prof_types[i] == PROFILE_XY || prof_types[i] == PROFILE_YX || prof_types[i] == PROFILE_Y))
@@ -678,7 +678,7 @@ gen_kernel_block_loops(const int curr_kernel)
 
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
-		if(!reduced_profiles[curr_kernel][i]) continue;
+		if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
 		if(z_before && (prof_types[i] == PROFILE_XZ || prof_types[i] == PROFILE_ZX || prof_types[i] == PROFILE_Z))
 			printf("AcReal %s_reduce_output{0.0};",profile_names[i]);
 		if(!z_before && (prof_types[i] == PROFILE_XY || prof_types[i] == PROFILE_YX || prof_types[i] == PROFILE_Y))
@@ -841,39 +841,39 @@ gen_profile_funcs(const int kernel)
   //TP: if in the future a use case uses profiles a lot reconsider this
   if(kernel_reads_profile(kernel))
   {
-  	printf("[[maybe_unused]] const auto value_profile_x __attribute__((unused)) = [&](const Profile& handle) {");
+  	printf("[[maybe_unused]] const auto value_profile_x __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   	printf("return vba.profiles.in[handle][vertexIdx.x];");
   	printf("};");
 
-  	printf("[[maybe_unused]] const auto value_profile_y __attribute__((unused)) = [&](const Profile& handle) {");
+  	printf("[[maybe_unused]] const auto value_profile_y __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   	printf("return vba.profiles.in[handle][vertexIdx.y];");
   	printf("};");
 
-  	printf("[[maybe_unused]] const auto value_profile_z __attribute__((unused)) = [&](const Profile& handle) {");
+  	printf("[[maybe_unused]] const auto value_profile_z __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   	printf("return vba.profiles.in[handle][vertexIdx.z];");
   	printf("};");
 
-  	printf("[[maybe_unused]] const auto value_profile_xy __attribute__((unused)) = [&](const Profile& handle) {");
+  	printf("[[maybe_unused]] const auto value_profile_xy __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   	printf("return vba.profiles.in[handle][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.y];");
   	printf("};");
 
-  	printf("[[maybe_unused]] const auto value_profile_xz __attribute__((unused)) = [&](const Profile& handle) {");
+  	printf("[[maybe_unused]] const auto value_profile_xz __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   	printf("return vba.profiles.in[handle][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.z];");
   	printf("};");
 
-  	printf("[[maybe_unused]] const auto value_profile_yx __attribute__((unused)) = [&](const Profile& handle) {");
+  	printf("[[maybe_unused]] const auto value_profile_yx __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   	printf("return vba.profiles.in[handle][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.x];");
   	printf("};");
 
-  	printf("[[maybe_unused]] const auto value_profile_yz __attribute__((unused)) = [&](const Profile& handle) {");
+  	printf("[[maybe_unused]] const auto value_profile_yz __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   	printf("return vba.profiles.in[handle][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.z];");
   	printf("};");
 
-  	printf("[[maybe_unused]] const auto value_profile_zx __attribute__((unused)) = [&](const Profile& handle) {");
+  	printf("[[maybe_unused]] const auto value_profile_zx __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   	printf("return vba.profiles.in[handle][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.x];");
   	printf("};");
 
-  	printf("[[maybe_unused]] const auto value_profile_zy __attribute__((unused)) = [&](const Profile& handle) {");
+  	printf("[[maybe_unused]] const auto value_profile_zy __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   	printf("return vba.profiles.in[handle][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.y];");
   	printf("};");
   }
@@ -881,63 +881,63 @@ gen_profile_funcs(const int kernel)
   {
 	if(value_profile_x_called[kernel])
 	{
-  		printf("[[maybe_unused]] const auto value_profile_x __attribute__((unused)) = [&](const Profile& handle) {");
+  		printf("[[maybe_unused]] const auto value_profile_x __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   		printf("return vba.profiles.in[handle][vertexIdx.x];");
   		printf("};");
 	}
 
 	if(value_profile_y_called[kernel])
 	{
-  		printf("[[maybe_unused]] const auto value_profile_y __attribute__((unused)) = [&](const Profile& handle) {");
+  		printf("[[maybe_unused]] const auto value_profile_y __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   		printf("return vba.profiles.in[handle][vertexIdx.y];");
   		printf("};");
 	}
 
 	if(value_profile_z_called[kernel])
 	{
-  		printf("[[maybe_unused]] const auto value_profile_z __attribute__((unused)) = [&](const Profile& handle) {");
+  		printf("[[maybe_unused]] const auto value_profile_z __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   		printf("return vba.profiles.in[handle][vertexIdx.z];");
   		printf("};");
 	}
 
 	if(value_profile_xy_called[kernel])
 	{
-  		printf("[[maybe_unused]] const auto value_profile_xy __attribute__((unused)) = [&](const Profile& handle) {");
+  		printf("[[maybe_unused]] const auto value_profile_xy __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   		printf("return vba.profiles.in[handle][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.y];");
   		printf("};");
 	}
 
 	if(value_profile_xz_called[kernel])
 	{
-  		printf("[[maybe_unused]] const auto value_profile_xz __attribute__((unused)) = [&](const Profile& handle) {");
+  		printf("[[maybe_unused]] const auto value_profile_xz __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   		printf("return vba.profiles.in[handle][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.z];");
   		printf("};");
 	}
 
 	if(value_profile_yx_called[kernel])
 	{
-  		printf("[[maybe_unused]] const auto value_profile_yx __attribute__((unused)) = [&](const Profile& handle) {");
+  		printf("[[maybe_unused]] const auto value_profile_yx __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   		printf("return vba.profiles.in[handle][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.x];");
   		printf("};");
 	}
 
 	if(value_profile_yz_called[kernel])
 	{
-  		printf("[[maybe_unused]] const auto value_profile_yz __attribute__((unused)) = [&](const Profile& handle) {");
+  		printf("[[maybe_unused]] const auto value_profile_yz __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   		printf("return vba.profiles.in[handle][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.z];");
   		printf("};");
 	}
 
 	if(value_profile_zx_called[kernel])
 	{
-  		printf("[[maybe_unused]] const auto value_profile_zx __attribute__((unused)) = [&](const Profile& handle) {");
+  		printf("[[maybe_unused]] const auto value_profile_zx __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   		printf("return vba.profiles.in[handle][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.x];");
   		printf("};");
 	}
 
 	if(value_profile_zy_called[kernel])
 	{
-  		printf("[[maybe_unused]] const auto value_profile_zy __attribute__((unused)) = [&](const Profile& handle) {");
+  		printf("[[maybe_unused]] const auto value_profile_zy __attribute__((unused)) = [&](const Profile& handle) {if((int)handle >= NUM_PROFILES) return AcReal(0);");
   		printf("return vba.profiles.in[handle][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.y];");
   		printf("};");
 	}
@@ -961,17 +961,17 @@ gen_profile_funcs(const int kernel)
     }
     else if(AC_CPU_BUILD)
     {
-    	printf("const auto reduce_sum_real_x __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_x __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.x] += val;");
 	printf("};");
     }
     else
     {
-    	printf("const auto reduce_sum_real_x __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_x __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_X) continue;
+    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_X) continue;
     	 	    printf("case %s: { ",profile_names[i]);
     	        	printf("%s_reduce_output += val;",profile_names[i]);
     	    	printf("if(current_block_idx_y == last_block_idx_y && current_block_idx_z == last_block_idx_z) d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.x + VAL(AC_mlocal).x*(start.y - NGHOST + profileReduceOutputVertexIdx.y + VAL(AC_reduction_tile_dimensions).y*(start.z - NGHOST + profileReduceOutputVertexIdx.z))] = %s_reduce_output;",profile_names[i]);
@@ -990,13 +990,13 @@ gen_profile_funcs(const int kernel)
     }
     else if(AC_CPU_BUILD)
     {
-    	printf("const auto reduce_sum_real_y __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_y __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.y] += val;");
 	printf("};");
     }
     else
     {
-    	printf("const auto reduce_sum_real_y __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_y __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
@@ -1004,7 +1004,7 @@ gen_profile_funcs(const int kernel)
     	    	    z_block_loop_before_y(kernel) ? "[current_block_idx_y]"
     	    	    				  : ""
     	    					  ;
-    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_Y) continue;
+    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_Y) continue;
     	 	    printf("case %s: { ",profile_names[i]);
     	        	printf("%s_reduce_output%s += val;",profile_names[i],access);
     	    	printf("if(current_block_idx_z == last_block_idx_z) {"); 
@@ -1031,18 +1031,18 @@ gen_profile_funcs(const int kernel)
     }
     else if(AC_CPU_BUILD)
     {
-    	printf("const auto reduce_sum_real_z __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_z __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.z] += val;");
 	printf("};");
     }
     else
     {
     	//!!TP: NOTE this only works as long as blockfactor.x == 1!!
-    	printf("const auto reduce_sum_real_z __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_z __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_Z) continue;
+    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_Z) continue;
     	        const char* access = 
     	    	    z_block_loop_before_y(kernel) ? ""
     	    	    				  : "[current_block_idx_z]"
@@ -1073,17 +1073,17 @@ gen_profile_funcs(const int kernel)
     }
     else if(AC_CPU_BUILD)
     {
-    	printf("const auto reduce_sum_real_xy __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_xy __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.y] += val;");
 	printf("};");
     }
     else
     {
-    	printf("const auto reduce_sum_real_xy __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_xy __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_XY) continue;
+    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_XY) continue;
     	        const char* access = 
     	    	    z_block_loop_before_y(kernel) ? "[current_block_idx_y]"
     	    	    				  : ""
@@ -1105,13 +1105,13 @@ gen_profile_funcs(const int kernel)
     }
     else if(AC_CPU_BUILD)
     {
-    	printf("const auto reduce_sum_real_yx __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_yx __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.x] += val;");
 	printf("};");
     }
     else
     {
-    	printf("const auto reduce_sum_real_yx __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_yx __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
@@ -1119,7 +1119,7 @@ gen_profile_funcs(const int kernel)
     	    	    z_block_loop_before_y(kernel) ? "[current_block_idx_y]"
     	    	    				  : ""
     	    					  ;
-    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_YX) continue;
+    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_YX) continue;
     	 	    printf("case %s: { ",profile_names[i]);
     	        	printf("%s_reduce_output%s += val;",profile_names[i],access);
     	    	printf("if(current_block_idx_z == last_block_idx_z) d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.x + VAL(AC_mlocal).x*(vertexIdx.y + VAL(AC_mlocal).y*(start.z - NGHOST + profileReduceOutputVertexIdx.z))] = %s_reduce_output%s;",profile_names[i],access);
@@ -1137,17 +1137,17 @@ gen_profile_funcs(const int kernel)
     }
     else if(AC_CPU_BUILD)
     {
-    	printf("const auto reduce_sum_real_xz __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_xz __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.z] += val;");
 	printf("};");
     }
     else
     {
-    	printf("const auto reduce_sum_real_xz __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_xz __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_XZ) continue;
+    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_XZ) continue;
     	        const char* access = 
     	    	    z_block_loop_before_y(kernel) ? ""
     	    	    				  : "[current_block_idx_z]"
@@ -1169,13 +1169,13 @@ gen_profile_funcs(const int kernel)
     }
     else if(AC_CPU_BUILD)
     {
-    	printf("const auto reduce_sum_real_zx __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_zx __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.x] += val;");
 	printf("};");
     }
     else
     {
-    	printf("const auto reduce_sum_real_zx __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_zx __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
@@ -1183,7 +1183,7 @@ gen_profile_funcs(const int kernel)
     	    	    z_block_loop_before_y(kernel) ? ""
     	    	    				  : "[current_block_idx_z]"
     	    					  ;
-    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_ZX) continue;
+    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_ZX) continue;
     	 	    printf("case %s: { ",profile_names[i]);
     	        	printf("%s_reduce_output%s += val;",profile_names[i],access);
     	    	printf("if(current_block_idx_y == last_block_idx_y) d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.x + VAL(AC_mlocal).x*(start.y - NGHOST + profileReduceOutputVertexIdx.y + VAL(AC_reduction_tile_dimensions).y*vertexIdx.z)] = %s_reduce_output%s;",profile_names[i],access);
@@ -1200,7 +1200,7 @@ gen_profile_funcs(const int kernel)
     }
     else if(AC_CPU_BUILD)
     {
-    	printf("const auto reduce_sum_real_yz __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_yz __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.z] += val;");
 	printf("};");
     }
@@ -1223,7 +1223,7 @@ gen_profile_funcs(const int kernel)
     }
     else if(AC_CPU_BUILD)
     {
-    	printf("const auto reduce_sum_real_zy __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {");
+    	printf("const auto reduce_sum_real_zy __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.y] += val;");
 	printf("};");
     }
@@ -1354,60 +1354,61 @@ gen_kernel_write_funcs(const int curr_kernel)
   #if 1
     // Original
     bool written_profile = false;
-    for(int profile = 0; profile < NUM_PROFILES; ++profile)
+    //TP: also the dead profiles since e.g. utility kernels can write them (the writes are ignored, see write_profile_x)
+    for(int profile = 0; profile < NUM_ALL_PROFILES; ++profile)
 	    written_profile |= write_called_profile[curr_kernel][profile];
     if(written_profile)
     {
-    	printf("const auto write_profile_x __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {");
+    	printf("const auto write_profile_x __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.y == NGHOST && vertexIdx.z == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.x] = value;");
     	printf("}");
     	printf("};");
 	
-    	printf("const auto write_profile_y __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {");
+    	printf("const auto write_profile_y __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.x == NGHOST && vertexIdx.z == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.y] = value;");
     	printf("}");
     	printf("};");
 
-    	printf("const auto write_profile_z __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {");
+    	printf("const auto write_profile_z __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.x == NGHOST && vertexIdx.y == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.z] = value;");
     	printf("}");
     	printf("};");
 
-    	printf("const auto write_profile_xy __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {");
+    	printf("const auto write_profile_xy __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.z == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.y] = value;");
     	printf("}");
     	printf("};");
 
-    	printf("const auto write_profile_xz __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {");
+    	printf("const auto write_profile_xz __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.y == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.z] = value;");
     	printf("}");
     	printf("};");
 
 
-    	printf("const auto write_profile_yx __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {");
+    	printf("const auto write_profile_yx __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.z == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.x] = value;");
     	printf("}");
     	printf("};");
 
-    	printf("const auto write_profile_yz __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {");
+    	printf("const auto write_profile_yz __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.x == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.z] = value;");
     	printf("}");
     	printf("};");
 	
-    	printf("const auto write_profile_zx __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {");
+    	printf("const auto write_profile_zx __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.y == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.x] = value;");
     	printf("}");
     	printf("};");
 
-    	printf("const auto write_profile_zy __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {");
+    	printf("const auto write_profile_zy __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.x == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.y] = value;");
     	printf("}");
@@ -2508,7 +2509,7 @@ gen_stencil_functions(const int curr_kernel)
     	  if(!stencils_called[curr_kernel][stencil]) continue;
     	  if(stencil_is_pair[stencil]) continue;
   	  bool gen_stencil = false;
-  	  for (int profile = 0; profile < NUM_PROFILES; ++profile) gen_stencil |= (stencils_accessed[curr_kernel][profile + NUM_ALL_FIELDS][stencil] & AC_STENCIL_CALL);
+  	  for (int profile = 0; profile < NUM_PROFILES; ++profile) gen_stencil |= (stencils_accessed[curr_kernel][NUM_ALL_FIELDS + profile_remappings[profile]][stencil] & AC_STENCIL_CALL);
   	  if(!gen_stencil)
   	  {
   	          printf("const auto %s_profile __attribute__((unused)) = [&](const Profile& profile) { (void) profile; return (AcReal)NAN;};",stencil_names[stencil]);
@@ -2518,7 +2519,7 @@ gen_stencil_functions(const int curr_kernel)
   	         stencil_names[stencil]);
   	  printf("switch (profile) {");
   	  for (int profile = 0; profile < NUM_PROFILES; ++profile) {
-  	    if ((stencils_accessed[curr_kernel][NUM_ALL_FIELDS + profile][stencil] & AC_STENCIL_CALL) && stencil_valid_for_profile(stencil,prof_types[profile]))
+  	    if ((stencils_accessed[curr_kernel][NUM_ALL_FIELDS + profile_remappings[profile]][stencil] & AC_STENCIL_CALL) && stencil_valid_for_profile(stencil,prof_types[profile]))
 	    {
   	      printf("case %s: return p%d_s%d;", profile_names[profile], profile,
   	             stencil);
@@ -2965,7 +2966,7 @@ gen_kernel_body(const int curr_kernel)
                   break;
 
                 // Skip if the stencil is not used
-                if (!stencil_preload_needed(curr_kernel,NUM_ALL_FIELDS + profile,stencil))
+                if (!stencil_preload_needed(curr_kernel,NUM_ALL_FIELDS + profile_remappings[profile],stencil))
                   continue;
 
                 // Skip if the stencil is invalid for profiles

@@ -559,6 +559,8 @@ acVBASwapBuffers(VertexBufferArray* vba)
 void
 acPBASwapBuffer(const Profile profile, VertexBufferArray* vba)
 {
+  //TP: dead profiles (at the end of the Profile enum) have no storage
+  if ((int)profile >= NUM_PROFILES) return;
   AcReal* tmp                = vba->on_device.profiles.in[profile];
   vba->on_device.profiles.in[profile]  = vba->on_device.profiles.out[profile];
   vba->on_device.profiles.out[profile] = tmp;

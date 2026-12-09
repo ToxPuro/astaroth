@@ -1075,6 +1075,8 @@ acDeviceGeneralBoundconds(const Device device, const Stream stream, const Volume
 AcResult
 acDeviceSwapProfileBuffer(const Device device, const Profile handle)
 {
+    //TP: dead profiles (at the end of the Profile enum) have no storage and no observable effect
+    if ((int)handle >= NUM_PROFILES) return AC_SUCCESS;
     ERRCHK_CUDA(acSetDevice(device->id));
 
     AcReal* tmp                      = device->vba.on_device.profiles.in[handle];
@@ -1109,6 +1111,8 @@ acDeviceLoadProfile(const Device device, const AcReal* hostprofile, const size_t
                     const Profile profile)
 {
     if constexpr (NUM_PROFILES == 0) return AC_FAILURE;
+    //TP: dead profiles (at the end of the Profile enum) have no storage and no observable effect
+    if ((int)profile >= NUM_PROFILES) return AC_SUCCESS;
     ERRCHK_CUDA(acSetDevice(device->id));
     ERRCHK_ALWAYS(hostprofile_count == device->vba.profile_count);
     ERRCHK_CUDA(acMemcpy(device->vba.on_device.profiles.in[profile], hostprofile,
@@ -1123,6 +1127,8 @@ AcResult
 acDeviceStoreProfile(const Device device, const Profile profile, AcMesh* host_mesh)
 {
     if constexpr (NUM_PROFILES == 0) return AC_FAILURE;
+    //TP: dead profiles (at the end of the Profile enum) have no storage and no observable effect
+    if ((int)profile >= NUM_PROFILES) return AC_SUCCESS;
     ERRCHK_CUDA(acSetDevice(device->id));
     ERRCHK_CUDA(acMemcpy(host_mesh->profile[profile], device->vba.on_device.profiles.in[profile],
                            prof_size(profile,device->vba.profile_dims[profile].m1),
@@ -1649,6 +1655,8 @@ AcResult
 acDeviceReduceAverages(const Device device, const Stream stream, const Profile prof)
 {
     if constexpr (NUM_PROFILES == 0) return AC_FAILURE;
+    //TP: dead profiles (at the end of the Profile enum) have no storage and no observable effect
+    if ((int)prof >= NUM_PROFILES) return AC_NOT_ALLOCATED;
     return acReduceProfile(prof,
 			   device->vba.profile_reduce_buffers[prof],
 			   device->vba.on_device.profiles.in[prof],
@@ -1993,6 +2001,8 @@ acDeviceGetProfileReduceBuffer(const Device device, const Profile prof)
 {
 	if constexpr (NUM_PROFILES == 0)
 		ERRCHK_ALWAYS(NUM_PROFILES > 0);
+	//TP: dead profiles (at the end of the Profile enum) have no storage
+	ERRCHK_ALWAYS((int)prof < NUM_PROFILES);
 	return device->vba.profile_reduce_buffers[prof];
 }
 
@@ -2001,6 +2011,8 @@ acDeviceGetProfileBuffer(const Device device, const Profile prof)
 {
 	if constexpr (NUM_PROFILES == 0)
 		ERRCHK_ALWAYS(NUM_PROFILES > 0);
+	//TP: dead profiles (at the end of the Profile enum) have no storage
+	if((int)prof >= NUM_PROFILES) return NULL;
 	return device->vba.on_device.profiles.in[prof];
 }
 AcReal**
