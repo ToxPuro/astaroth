@@ -59,7 +59,6 @@ AC_ANALYSIS_SHARED safe_array<AcReal> AC_INTERNAL_run_const_array_here{};
 AC_ANALYSIS_SHARED safe_array<bool>   AC_INTERNAL_run_const_bool_array_here{};
 AC_ANALYSIS_SHARED safe_array<int>    AC_INTERNAL_run_const_int_array_here{};
 AC_ANALYSIS_SHARED safe_array<float>  AC_INTERNAL_run_const_float_array_here{};
-AC_ANALYSIS_SHARED safe_array<__half> AC_INTERNAL_run_const___half_array_here{};
 AC_ANALYSIS_SHARED safe_array<AcComplex>    AC_INTERNAL_run_const_AcComplex_array_here{};
 AC_ANALYSIS_SHARED safe_array<AcComplexFloat>    AC_INTERNAL_run_const_AcComplexFloat_array_here{};
 AC_ANALYSIS_SHARED_STATIC bool rand_uniform_called = false;
@@ -841,15 +840,16 @@ ac_real_to_float(const AcReal x)
 {
 	return (float)x;
 }
-static __half
-ac_real_to_half(const AcReal x)
+template <typename T>
+static void
+ac_store_half(T&, const int, const AcReal)
 {
-	return (__half)(float)x;
 }
+template <typename T>
 static AcReal
-ac_half_to_real(const __half x)
+ac_load_half(const T&, const int)
 {
-	return (AcReal)(float)x;
+	return 0;
 }
 AC_ANALYSIS_SHARED void
 write_base(const Field& field, const AcReal&)

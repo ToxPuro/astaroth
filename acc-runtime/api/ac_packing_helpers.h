@@ -59,3 +59,16 @@ ac_half_to_real(const __half x)
     return (AcReal)__half2float(x);
 #endif
 }
+// The __half buffer of a reduced-precision exchange is passed to the kernels as float* (the kernel params can not
+// contain __half: the param typedefs are part of the host API, and e.g. with HIP __half is not known to host compilers).
+// idx counts __half elements.
+static inline __device__ void
+ac_store_half(float* buffer, const int idx, const AcReal value)
+{
+    ((__half*)buffer)[idx] = ac_real_to_half(value);
+}
+static inline __device__ AcReal
+ac_load_half(const float* buffer, const int idx)
+{
+    return ac_half_to_real(((const __half*)buffer)[idx]);
+}

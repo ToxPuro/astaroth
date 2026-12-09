@@ -411,7 +411,7 @@ utility Kernel AC_UNPACK_FULL(const real[] ac_packed, Volume ac_segment_start, V
 //    see ac_field_selected, and pack them in ascending Field order. Being DSL kernels they get the contiguous
 //    variant (single base pointer for the fields) automatically; acLaunchKernel checks the contiguity of the
 //    selected fields only (fields of reduced storage precision are never contiguous, so then the normal variant is used).
-utility Kernel AC_PACK_PARTIAL(real[] ac_packed, float[] ac_single_packed, half[] ac_half_packed, Volume ac_segment_start, Volume ac_segment_dims,
+utility Kernel AC_PACK_PARTIAL(real[] ac_packed, float[] ac_single_packed, float[] ac_half_packed, Volume ac_segment_start, Volume ac_segment_dims,
                                long long ac_fields_lo, long long ac_fields_hi, int ac_comm_precision)
 {
     const int ac_i_packed = vertexIdx.x - ac_segment_start.x
@@ -420,7 +420,8 @@ utility Kernel AC_PACK_PARTIAL(real[] ac_packed, float[] ac_single_packed, half[
     const int ac_packed_idx = ac_i_packed + ac_j_packed*ac_segment_dims.x + ac_k_packed*ac_segment_dims.x*ac_segment_dims.y
     const int ac_segment_size = ac_segment_dims.x*ac_segment_dims.y*ac_segment_dims.z
     const int ac_k_unpacked = ac_coarse_z_src(vertexIdx.y, vertexIdx.z, ac_segment_start.z, ac_segment_dims.z)
-    //TP: the fields are packed in ascending Field order into the buffer of their communication precision
+    //TP: the fields are packed in ascending Field order into the buffer of their communication precision.
+    //    ac_half_packed holds __half values (declared float[] since __half can not be in the kernel params, see ac_store_half)
     int ac_i_real   = 0
     int ac_i_single = 0
     int ac_i_half   = 0
@@ -432,7 +433,7 @@ utility Kernel AC_PACK_PARTIAL(real[] ac_packed, float[] ac_single_packed, half[
             const real ac_value = ac_f[vertexIdx.x][vertexIdx.y][ac_k_unpacked]
             if(ac_field_comm_is_half(ac_f, ac_comm_precision))
             {
-                ac_half_packed[ac_packed_idx + ac_i_half*ac_segment_size] = ac_real_to_half(ac_value)
+                ac_store_half(ac_half_packed, ac_packed_idx + ac_i_half*ac_segment_size, ac_value)
                 ac_i_half += 1
             }
             else if(ac_field_comm_is_single(ac_f, ac_comm_precision))
@@ -450,7 +451,7 @@ utility Kernel AC_PACK_PARTIAL(real[] ac_packed, float[] ac_single_packed, half[
 }
 
 //TP: reverse_y: halo received across a pole (the rows are mirrored)
-utility Kernel AC_UNPACK_PARTIAL(const real[] ac_packed, const float[] ac_single_packed, const half[] ac_half_packed, Volume ac_segment_start, Volume ac_segment_dims,
+utility Kernel AC_UNPACK_PARTIAL(const real[] ac_packed, const float[] ac_single_packed, const float[] ac_half_packed, Volume ac_segment_start, Volume ac_segment_dims,
                                  long long ac_fields_lo, long long ac_fields_hi, int ac_comm_precision, bool ac_reverse_y)
 {
     const int ac_i_packed = vertexIdx.x - ac_segment_start.x
@@ -473,7 +474,7 @@ utility Kernel AC_UNPACK_PARTIAL(const real[] ac_packed, const float[] ac_single
             real ac_unpacked_value = 0.0
             if(ac_field_comm_is_half(ac_f, ac_comm_precision))
             {
-                ac_unpacked_value = ac_half_to_real(ac_half_packed[ac_packed_idx + ac_i_half*ac_segment_size])
+                ac_unpacked_value = ac_load_half(ac_half_packed, ac_packed_idx + ac_i_half*ac_segment_size)
                 ac_i_half += 1
             }
             else if(ac_field_comm_is_single(ac_f, ac_comm_precision))
