@@ -766,6 +766,18 @@ check_compile_info_matches_runtime_info(const std::vector<KernelAnalysisInfo> in
 			}
 		}
 		check_pair_stencil_calls_match(k,info[k]);
+		//TP: dead profiles (at the end of the Profile enum) have no storage so they can not be accessed
+		//    utility kernels do not count (same as in the dead analysis), their accesses to dead profiles are ignored
+		for(int profile = NUM_PROFILES; profile < NUM_ALL_PROFILES && !skip_kernel_in_analysis[k]; ++profile)
+		{
+			bool accessed = info[k].read_profiles[profile] || info[k].reduced_profiles[profile] || info[k].written_profiles[profile];
+			for(int i = 0; i < NUM_STENCILS; ++i) accessed |= info[k].stencils_accessed[NUM_ALL_FIELDS+profile][i] != 0;
+			if(accessed)
+				fatal("In Kernel %s Profile %s is accessed at runtime even though it was found to be dead at compile time!\n"
+				      "Most likely because the access is performed inside conditional control-flow.\n"
+				      "Consider using runtime-compilation or rewriting the kernel to avoid the conditional access\n"
+				      ,kernel_names[k],profile_names[profile]);
+		}
 		for(size_t j= 0; j< info[k].n_reduce_outputs; ++j)
 		{
 			const int var = info[k].reduce_outputs[j].variable;

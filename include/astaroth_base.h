@@ -40,7 +40,7 @@
 
 typedef struct {
     AcReal* vertex_buffer[NUM_ALL_FIELDS];
-    AcReal* profile[NUM_PROFILES];
+    AcReal* profile[NUM_ALL_PROFILES]; // dead profiles (at the end of the Profile enum) are not allocated, like dead fields
     AcMeshInfo info;
 } AcMesh;
 

@@ -9,14 +9,14 @@
 static bool
 kernel_reduces_profile(const int curr_kernel)
 {
-	for(int j = 0; j < NUM_PROFILES; ++j)
+	for(int j = 0; j < NUM_ALL_PROFILES; ++j)
 		if(reduced_profiles[curr_kernel][j]) return true;
 	return false;
 }
 static bool
 kernel_reads_profile(const int curr_kernel)
 {
-	for(int j = 0; j < NUM_PROFILES; ++j)
+	for(int j = 0; j < NUM_ALL_PROFILES; ++j)
 		if(read_profiles[curr_kernel][j]) return true;
 	return false;
 }

@@ -98,7 +98,8 @@ profile_is_reduced(const Profile profile)
 {
 	for(size_t kernel = 0;  kernel < NUM_KERNELS; ++kernel)
 	{
-		if(reduced_profiles[kernel][profile]) return true;
+		//TP: the compile-time tables are in declaration order (dead profiles are moved to the end of the Profile enum)
+		if(reduced_profiles[kernel][profile_remappings[profile]]) return true;
 	}
 	return false;
 }

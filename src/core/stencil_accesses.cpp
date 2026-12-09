@@ -188,19 +188,19 @@ __ffs(unsigned long)
 #endif
 #define idx  ((int)IDX(vertexIdx.x, vertexIdx.y, vertexIdx.z))
 
-AC_ANALYSIS_SHARED_STATIC int stencils_accessed[NUM_ALL_FIELDS+NUM_PROFILES][NUM_STENCILS]{{}};
-AC_ANALYSIS_SHARED_STATIC int previous_accessed[NUM_ALL_FIELDS+NUM_PROFILES]{};
-AC_ANALYSIS_SHARED_STATIC int incoming_ray_value_accessed[NUM_ALL_FIELDS+NUM_PROFILES][NUM_RAYS+1]{};
-AC_ANALYSIS_SHARED_STATIC int outgoing_ray_value_accessed[NUM_ALL_FIELDS+NUM_PROFILES][NUM_RAYS+1]{};
+AC_ANALYSIS_SHARED_STATIC int stencils_accessed[NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_STENCILS]{{}};
+AC_ANALYSIS_SHARED_STATIC int previous_accessed[NUM_ALL_FIELDS+NUM_ALL_PROFILES]{};
+AC_ANALYSIS_SHARED_STATIC int incoming_ray_value_accessed[NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1]{};
+AC_ANALYSIS_SHARED_STATIC int outgoing_ray_value_accessed[NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1]{};
 AC_ANALYSIS_SHARED_STATIC int written_fields[NUM_ALL_FIELDS]{};
 AC_ANALYSIS_SHARED_STATIC int written_complex_fields[NUM_COMPLEX_FIELDS+1]{};
 AC_ANALYSIS_SHARED_STATIC int read_complex_fields[NUM_COMPLEX_FIELDS+1]{};
 AC_ANALYSIS_SHARED_STATIC int read_fields[NUM_ALL_FIELDS]{};
 AC_ANALYSIS_SHARED_STATIC int field_has_stencil_op[NUM_ALL_FIELDS]{};
 AC_ANALYSIS_SHARED_STATIC int field_has_ray_op[NUM_ALL_FIELDS]{};
-AC_ANALYSIS_SHARED_STATIC int read_profiles[NUM_PROFILES+1]{};
-AC_ANALYSIS_SHARED_STATIC int reduced_profiles[NUM_PROFILES+1]{};
-AC_ANALYSIS_SHARED_STATIC int written_profiles[NUM_PROFILES+1]{};
+AC_ANALYSIS_SHARED_STATIC int read_profiles[NUM_ALL_PROFILES+1]{};
+AC_ANALYSIS_SHARED_STATIC int reduced_profiles[NUM_ALL_PROFILES+1]{};
+AC_ANALYSIS_SHARED_STATIC int written_profiles[NUM_ALL_PROFILES+1]{};
 AC_ANALYSIS_SHARED_STATIC int reduced_reals[NUM_REAL_OUTPUTS+1]{};
 AC_ANALYSIS_SHARED_STATIC int reduced_ints[NUM_INT_OUTPUTS+1]{};
 #if AC_DOUBLE_PRECISION
@@ -507,7 +507,7 @@ reduce_min_float(const float, const AcFloatOutputParam dst)
 AC_ANALYSIS_SHARED void
 reduce_prof(const AcReal, const Profile dst)
 {
-	if constexpr (NUM_PROFILES == 0) 
+	if constexpr (NUM_ALL_PROFILES == 0) 
 	{
 		fprintf(stderr,"\nFATAL AC ERROR:\n");
 		fprintf(stderr,"No profiles but trying to do a profile reduction!\n");
@@ -532,7 +532,7 @@ reduce_prof(const AcReal, const Profile dst)
 AC_ANALYSIS_SHARED AcReal
 value_profile(const Profile& prof)
 {
-	if constexpr (NUM_PROFILES != 0)
+	if constexpr (NUM_ALL_PROFILES != 0)
 		read_profiles[prof] = 1;
 	return 0.0;
 }
@@ -902,7 +902,7 @@ safe_access(T arr, const int, const int index, const T2)
 AC_ANALYSIS_SHARED AcReal
 write_profile(const Profile& prof, const AcReal&)
 {
-	if constexpr (NUM_PROFILES != 0)
+	if constexpr (NUM_ALL_PROFILES != 0)
 		written_profiles[prof] = 1;
 	return 0.0;
 }
@@ -964,21 +964,21 @@ AC_INTERNAL_read_vtxbuf4(const Field4& field, const int x, const int y, const in
 AC_ANALYSIS_SHARED AcReal
 AC_INTERNAL_read_profile(const Profile& profile, const int)
 {
-	if constexpr(NUM_PROFILES > 0)
+	if constexpr(NUM_ALL_PROFILES > 0)
 		read_profiles[profile] |= 1;
 	return AcReal(1.0);
 }
 AC_ANALYSIS_SHARED AcReal
 AC_INTERNAL_read_profile(const Profile& profile, const int, const int)
 {
-	if constexpr(NUM_PROFILES > 0)
+	if constexpr(NUM_ALL_PROFILES > 0)
 		read_profiles[profile] |= 1;
 	return AcReal(1.0);
 }
 AC_ANALYSIS_SHARED AcReal3
 AC_INTERNAL_read_profile(const VecZProfile& profile, const int)
 {
-	if constexpr(NUM_PROFILES > 0)
+	if constexpr(NUM_ALL_PROFILES > 0)
 	{
 		read_profiles[profile.x] |= 1;
 		read_profiles[profile.y] |= 1;
@@ -1057,6 +1057,7 @@ vbaCreate(const size_t count)
     vba.on_device.in[i]  = malloc(bytes);
     vba.on_device.out[i] = malloc(bytes);
   }
+  //TP: storage only for the alive profiles (the dead ones are at the end of the Profile enum)
   for (int i = 0; i < NUM_PROFILES; ++i) {
     vba.on_device.profiles.in[i]  = (AcReal*)malloc(bytes);
     vba.on_device.profiles.out[i] = (AcReal*)malloc(bytes);
@@ -1104,7 +1105,7 @@ reset_info_arrays()
     reduce_outputs = empty_vec;
     reduce_inputs  = empty_vec;
     //TP: would use memset but at least on Puhti the C++ compiler gives an incorrect warning that I am not multiplying the element size even though I am (I guess because the compiler simply sees zero if there are no profiles?)
-    for(int i = 0; i  < NUM_PROFILES; ++i)
+    for(int i = 0; i  < NUM_ALL_PROFILES; ++i)
     {
 	    read_profiles[i] = 0;
 	    reduced_profiles[i] = 0;
@@ -1298,7 +1299,7 @@ acAnalysisGetKernelInfoSingleTo(const AcMeshInfo* info, const AcKernel kernel, c
 				res.ray_accessed[i][ray] |= outgoing_ray_value_accessed[i][ray];
 			}
 		}
-		for(int i = 0; i < NUM_PROFILES; ++i)
+		for(int i = 0; i < NUM_ALL_PROFILES; ++i)
 		{
 			res.read_profiles[i]    = read_profiles[i];
 			res.reduced_profiles[i] = reduced_profiles[i];
@@ -1413,6 +1414,8 @@ main(int argc, char* argv[])
   FILE* fp_field_has_previous_call = fopen("user_field_has_previous_call.bin","wb");
   FILE* fp_profiles_read = fopen("user_read_profiles.bin","wb");
   FILE* fp_profiles_reduced = fopen("user_reduced_profiles.bin","wb");
+  FILE* fp_profiles_written = fopen("user_written_profiles.bin","wb");
+  FILE* fp_profile_has_stencil_op = fopen("user_profile_has_stencil_op.bin","wb");
   FILE* fp_reals_reduced = fopen("user_reduced_reals.bin","wb");
   FILE* fp_ints_reduced = fopen("user_reduced_ints.bin","wb");
   FILE* fp_floats_reduced = fopen("user_reduced_floats.bin","wb");
@@ -1421,20 +1424,20 @@ main(int argc, char* argv[])
   static int  write_output[NUM_KERNELS][NUM_ALL_FIELDS]{};
   static int  write_complex_output[NUM_KERNELS][NUM_COMPLEX_FIELDS+1]{};
   static int  value_complex_output[NUM_KERNELS][NUM_COMPLEX_FIELDS+1]{};
-  static int  write_profile_output[NUM_KERNELS][NUM_PROFILES]{};
-  static int  output_previous_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES]{};
-  static int  output_incoming_ray_value_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_RAYS+1]{};
-  static int  output_outgoing_ray_value_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_RAYS+1]{};
-  static int  output_reduced_profiles[NUM_KERNELS][NUM_PROFILES+1]{};
+  static int  write_profile_output[NUM_KERNELS][NUM_ALL_PROFILES]{};
+  static int  output_previous_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES]{};
+  static int  output_incoming_ray_value_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1]{};
+  static int  output_outgoing_ray_value_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1]{};
+  static int  output_reduced_profiles[NUM_KERNELS][NUM_ALL_PROFILES+1]{};
   static int  output_reduced_reals[NUM_KERNELS][NUM_REAL_OUTPUTS+1]{};
   static int  output_reduced_ints[NUM_KERNELS][NUM_INT_OUTPUTS+1]{};
 #if AC_DOUBLE_PRECISION
   static int  output_reduced_floats[NUM_KERNELS][NUM_FLOAT_OUTPUTS+1]{};
 #endif
-  static int  output_read_profiles[NUM_KERNELS][NUM_PROFILES]{};
+  static int  output_read_profiles[NUM_KERNELS][NUM_ALL_PROFILES]{};
   std::vector<std::array<int,4>> output_pair_stencil_calls{};
 
-  //Claude: stencils_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_STENCILS] is large (tens of MB as int) but almost all zeros
+  //Claude: stencils_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_STENCILS] is large (tens of MB as int) but almost all zeros
   //    (e.g. 249 non-zeros out of 11M entries in streaming-instability-sink).
   //    Earlier it was a static array with an initializer in this header, so every TU including it
   //    (grid.cc, astaroth.cc, static_analysis.cc, kernels.cu, reduce_helpers.cu, stencilgen.c) carried a full copy in .data,
@@ -1474,7 +1477,7 @@ main(int argc, char* argv[])
       write_complex_output[k][j] = written_complex_fields[j];
       value_complex_output[k][j] = read_complex_fields[j];
     }
-    for(size_t j = 0; j < NUM_PROFILES; ++j)
+    for(size_t j = 0; j < NUM_ALL_PROFILES; ++j)
     {
       output_reduced_profiles[k][j] = reduced_profiles[j];
       output_read_profiles[k][j]    = read_profiles[j];
@@ -1489,7 +1492,7 @@ main(int argc, char* argv[])
 	output_reduced_floats[k][j] = reduced_floats[j];
 #endif
 
-    for (size_t j = 0; j < NUM_ALL_FIELDS+NUM_PROFILES; ++j)
+    for (size_t j = 0; j < NUM_ALL_FIELDS+NUM_ALL_PROFILES; ++j)
       for (size_t i = 0; i < NUM_STENCILS; ++i)
         if (stencils_accessed[j][i])
         {
@@ -1508,8 +1511,17 @@ main(int argc, char* argv[])
     fwrite(field_has_ray_op,sizeof(int), NUM_ALL_FIELDS,fp_field_has_ray_op);
     fwrite(previous_accessed,sizeof(int), NUM_ALL_FIELDS,fp_field_has_previous_call);
     fwrite(written_fields,sizeof(int),NUM_ALL_FIELDS,fp_written_fields);
-    fwrite(read_profiles   ,sizeof(int),NUM_PROFILES,fp_profiles_read);
-    fwrite(reduced_profiles,sizeof(int),NUM_PROFILES,fp_profiles_reduced);
+    fwrite(read_profiles   ,sizeof(int),NUM_ALL_PROFILES,fp_profiles_read);
+    fwrite(reduced_profiles,sizeof(int),NUM_ALL_PROFILES,fp_profiles_reduced);
+    fwrite(written_profiles,sizeof(int),NUM_ALL_PROFILES,fp_profiles_written);
+    {
+      //TP: any stencil call (incl. the value stencil) on the profile, used for the dead profile analysis
+      int profile_has_stencil_op_output[NUM_ALL_PROFILES+1]{};
+      for (size_t j = 0; j < NUM_ALL_PROFILES; ++j)
+        for (size_t i = 0; i < NUM_STENCILS; ++i)
+          profile_has_stencil_op_output[j] |= (stencils_accessed[NUM_ALL_FIELDS+j][i] != 0);
+      fwrite(profile_has_stencil_op_output,sizeof(int),NUM_ALL_PROFILES,fp_profile_has_stencil_op);
+    }
     fwrite(reduced_reals,sizeof(int),NUM_REAL_OUTPUTS,fp_reals_reduced);
     fwrite(reduced_ints,sizeof(int),NUM_INT_OUTPUTS,fp_ints_reduced);
 #if AC_DOUBLE_PRECISION
@@ -1529,16 +1541,16 @@ main(int argc, char* argv[])
           "  for (int ac_n = 0; ac_nonzeros[ac_n][0] >= 0; ++ac_n) \\\n"
           "    table[ac_nonzeros[ac_n][0]][ac_nonzeros[ac_n][1]][ac_nonzeros[ac_n][2]] = (unsigned char)ac_nonzeros[ac_n][3];\n"
           "#ifdef __cplusplus\n"
-          "extern unsigned char ac_stencils_accessed_table[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_STENCILS];\n"
+          "extern unsigned char ac_stencils_accessed_table[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_STENCILS];\n"
           "#ifdef AC_DEFINE_STENCIL_ACCESSES_TABLE\n"
-          "unsigned char ac_stencils_accessed_table[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_STENCILS]{};\n"
+          "unsigned char ac_stencils_accessed_table[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_STENCILS]{};\n"
           "//Priority 101 so that the table is filled before the C++ dynamic initializers of the library that might read it\n"
           "__attribute__((constructor(101))) static void ac_fill_stencils_accessed_table(void) { AC_STENCILS_ACCESSED_FILL(ac_stencils_accessed_table) }\n"
           "#endif\n"
-          "static const unsigned char (&stencils_accessed)[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_STENCILS] "
+          "static const unsigned char (&stencils_accessed)[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_STENCILS] "
           "__attribute__((unused)) = ac_stencils_accessed_table;\n"
           "#else\n"
-          "static unsigned char stencils_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_PROFILES][NUM_STENCILS] __attribute__((unused));\n"
+          "static unsigned char stencils_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_STENCILS] __attribute__((unused));\n"
           "__attribute__((constructor)) __attribute__((unused)) static void ac_fill_stencils_accessed(void) { AC_STENCILS_ACCESSED_FILL(stencils_accessed) }\n"
           "#endif\n"
           "#undef AC_STENCILS_ACCESSED_FILL\n"
@@ -1556,6 +1568,8 @@ main(int argc, char* argv[])
   fclose(fp_field_has_stencil_op);
   fclose(fp_profiles_read);
   fclose(fp_profiles_reduced);
+  fclose(fp_profiles_written);
+  fclose(fp_profile_has_stencil_op);
 
   print_info_array(fp,"previous_accessed",output_previous_accessed);
   print_info_array(fp,"incoming_ray_value_accessed",output_incoming_ray_value_accessed);
