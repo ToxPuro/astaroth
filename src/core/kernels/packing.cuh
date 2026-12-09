@@ -73,12 +73,57 @@ ac_half_to_float(const __half x)
 	return __half2float(x);
 #endif
 }
+//TP: the fields a partial packing kernel operates on are passed as a bitmask (bit f set: Field f is selected)
+//    instead of a list of VertexBufferHandles, to keep the kernel parameter list short.
+//    Two 64-bit words: supports up to AC_FIELD_MASK_MAX_FIELDS fields.
+//    The selected fields are packed in ascending Field order (the same on the packing and unpacking side).
+#define AC_FIELD_MASK_MAX_FIELDS (128)
+typedef struct
+{
+	unsigned long long bits[2];
+} AcFieldMask;
+static constexpr int AC_FIELD_MASK_NUM_FIELDS = NUM_VTXBUF_HANDLES < AC_FIELD_MASK_MAX_FIELDS ? NUM_VTXBUF_HANDLES : AC_FIELD_MASK_MAX_FIELDS;
+static inline __device__ bool
+ac_field_selected(const AcFieldMask mask, const int field)
+{
+	return (mask.bits[field >> 6] >> (field & 63)) & 1ULL;
+}
+static AcFieldMask
+ac_make_field_mask(const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs)
+{
+	AcFieldMask mask{};
+	for(size_t i = 0; i < num_vtxbufs; ++i)
+	{
+		const int field = vtxbufs[i];
+		if(field < 0 || field >= AC_FIELD_MASK_MAX_FIELDS)
+		{
+			fprintf(stderr,"AC ERROR: the packing kernels support only fields with index < %d (got %d)\n",AC_FIELD_MASK_MAX_FIELDS,field);
+			fflush(stderr);
+			exit(EXIT_FAILURE);
+		}
+		const unsigned long long bit = 1ULL << (field & 63);
+		if(mask.bits[field >> 6] & bit)
+		{
+			fprintf(stderr,"AC ERROR: field %d given twice to a packing kernel\n",field);
+			fflush(stderr);
+			exit(EXIT_FAILURE);
+		}
+		mask.bits[field >> 6] |= bit;
+	}
+	return mask;
+}
+//TP: field pointers indexed by Field
 struct GpuVtxBufHandles 
 {
-	//we pad by one in case there is no communicated fields
-	VertexBufferHandle field[NUM_COMMUNICATED_FIELDS+1];
 	void* ptr[NUM_VTXBUF_HANDLES+1];
 };
+static GpuVtxBufHandles
+ac_get_vtxbuf_handles(const VertexBufferArray& vba)
+{
+	GpuVtxBufHandles handles{};
+	for(int i = 0; i < NUM_VTXBUF_HANDLES; ++i) handles.ptr[i] = vba.on_device.in[i];
+	return handles;
+}
 #include "ac_coarse_z.h"
 
 static inline __device__ int3
@@ -119,7 +164,7 @@ lagrangian_correction(const int j, const Field3 coords, const int3 indexes)
 
 static __global__ void
 kernel_partial_pack_data_rb(const GpuVtxBufHandles in, const int3 vba_start, const int3 dims,
-                         AcRealPacked* packed, size_t num_vtxbufs, const int3 offset)
+                         AcRealPacked* packed, const AcFieldMask fields, const int3 offset)
 {
     KERNEL_DIMS_PREFIX
     const int i_packed = threadIdx.x + blockIdx.x * blockDim.x + offset.x;
@@ -145,13 +190,14 @@ kernel_partial_pack_data_rb(const GpuVtxBufHandles in, const int3 vba_start, con
 
     const size_t vtxbuf_offset = dims.x * dims.y * dims.z;
 
-    //#pragma unroll
-    for (size_t i = 0; i < num_vtxbufs; ++i)
+    size_t i = 0;
+    for (int j = 0; j < AC_FIELD_MASK_NUM_FIELDS; ++j)
     {
-	const int j = in.field[i];
+	if(!ac_field_selected(fields,j)) continue;
         const int unpacked_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_unpacked, j_unpacked, k_unpacked,VAL(vtxbuf_device_dims[j]));
 	const int dst_idx = packed_idx + i * vtxbuf_offset;
-        packed[dst_idx] = ((AcReal*)in.ptr[i])[unpacked_idx];
+        packed[dst_idx] = ((AcReal*)in.ptr[j])[unpacked_idx];
+	++i;
     }
     KERNEL_POSTFIX
 }
@@ -159,7 +205,7 @@ kernel_partial_pack_data_rb(const GpuVtxBufHandles in, const int3 vba_start, con
 
 static __global__ void
 kernel_partial_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const int3 dims,
-                         AcRealPacked* packed, float* single_packed, __half* half_packed, size_t num_vtxbufs,
+                         AcRealPacked* packed, float* single_packed, __half* half_packed, const AcFieldMask fields,
                  const AcPrecision comm_precision)
 
 {
@@ -191,9 +237,9 @@ kernel_partial_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const 
     size_t double_offset = 0;
     size_t single_offset = 0;
     size_t half_offset   = 0;
-    for (size_t i = 0; i < num_vtxbufs; ++i)
+    for (int j = 0; j < AC_FIELD_MASK_NUM_FIELDS; ++j)
     {
-	const int j = in.field[i];
+	if(!ac_field_selected(fields,j)) continue;
         const int unpacked_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_unpacked, j_unpacked, k_unpacked,VAL(vtxbuf_device_dims[j]));
 	const AcPrecision storage = vtxbuf_device_precision[j];
 	const AcPrecision comm    = ac_comm_precision(storage,comm_precision);
@@ -201,22 +247,22 @@ kernel_partial_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const 
 	{
 		const int dst_idx = packed_idx + single_offset * vtxbuf_offset;
         	single_packed[dst_idx] = storage == AC_SINGLE_PRECISION
-				       ? ((float*)in.ptr[i])[unpacked_idx]
-				       : (float)((AcReal*)in.ptr[i])[unpacked_idx];
+				       ? ((float*)in.ptr[j])[unpacked_idx]
+				       : (float)((AcReal*)in.ptr[j])[unpacked_idx];
 		single_offset++;
 	}
 	else if(comm == AC_HALF_PRECISION)
 	{
 		const int dst_idx = packed_idx + half_offset * vtxbuf_offset;
-        	half_packed[dst_idx] = storage == AC_HALF_PRECISION   ? ((__half*)in.ptr[i])[unpacked_idx]
-				     : storage == AC_SINGLE_PRECISION ? ac_float_to_half(((float*)in.ptr[i])[unpacked_idx])
-				     :                                  ac_float_to_half((float)((AcReal*)in.ptr[i])[unpacked_idx]);
+        	half_packed[dst_idx] = storage == AC_HALF_PRECISION   ? ((__half*)in.ptr[j])[unpacked_idx]
+				     : storage == AC_SINGLE_PRECISION ? ac_float_to_half(((float*)in.ptr[j])[unpacked_idx])
+				     :                                  ac_float_to_half((float)((AcReal*)in.ptr[j])[unpacked_idx]);
 		half_offset++;
 	}
 	else
 	{
 		const int dst_idx = packed_idx + double_offset * vtxbuf_offset;
-        	packed[dst_idx] = ((AcReal*)in.ptr[i])[unpacked_idx];
+        	packed[dst_idx] = ((AcReal*)in.ptr[j])[unpacked_idx];
 		double_offset++;
 	}
     }
@@ -225,7 +271,7 @@ kernel_partial_pack_data(const GpuVtxBufHandles in, const int3 vba_start, const 
 
 static __global__ void
 kernel_partial_move_data(GpuVtxBufHandles in, const int3 src_start, const int3 dst_start, const int3 dims,
-                         size_t num_vtxbufs)
+                         const AcFieldMask fields)
 {
     KERNEL_DIMS_PREFIX
     const int i_packed = threadIdx.x + blockIdx.x * blockDim.x;
@@ -251,14 +297,14 @@ kernel_partial_move_data(GpuVtxBufHandles in, const int3 src_start, const int3 d
 
 
     //#pragma unroll
-    for (size_t i = 0; i < num_vtxbufs; ++i)
+    for (int j = 0; j < AC_FIELD_MASK_NUM_FIELDS; ++j)
     {
-	const int j = in.field[i];
+	if(!ac_field_selected(fields,j)) continue;
         const int unpacked_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_unpacked, j_unpacked, k_unpacked,VAL(vtxbuf_device_dims[j]));
         const int dst_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_dst, j_dst, k_dst,VAL(vtxbuf_device_dims[j]));
-        ((AcReal*)in.ptr[i])[dst_idx] = ((AcReal*)in.ptr[i])[unpacked_idx];
+        ((AcReal*)in.ptr[j])[dst_idx] = ((AcReal*)in.ptr[j])[unpacked_idx];
 #if AC_LAGRANGIAN_GRID
-        	((AcReal*)in.ptr[i])[dst_idx] += lagrangian_correction(in.field[i], AC_COORDS, (int3){i_dst, j_dst, k_dst});
+        	((AcReal*)in.ptr[j])[dst_idx] += lagrangian_correction(j, AC_COORDS, (int3){i_dst, j_dst, k_dst});
 #endif
     }
     KERNEL_POSTFIX
@@ -267,7 +313,7 @@ kernel_partial_move_data(GpuVtxBufHandles in, const int3 src_start, const int3 d
 //TP: does not work with variable dimensions for now!!
 static __global__ void
 kernel_shear_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, const int3 vba_start, const int3 dims,
-                           size_t num_vtxbufs
+                           const AcFieldMask fields, const size_t num_vtxbufs
 			   , const AcShearInterpolationCoeffs coeffs, const int offset
 			   )
 {
@@ -315,8 +361,11 @@ kernel_shear_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, cons
     const int x = i;
     const int y = j + offset;
     const int z = k;
-    for(size_t vtxbuf_index = 0; vtxbuf_index < num_vtxbufs; ++vtxbuf_index)
+    //TP: vtxbuf_index: the slot of field j in the packed buffer (the selected fields in ascending order, num_vtxbufs of them)
+    size_t vtxbuf_index = 0;
+    for(int j = 0; j < AC_FIELD_MASK_NUM_FIELDS; ++j)
     {
+	if(!ac_field_selected(fields,j)) continue;
     	if(on_left_boundary)
     	{
     	    AcReal res  = coeffs.c1*packed[get_index(x,y+2,z,vtxbuf_index)];
@@ -325,7 +374,7 @@ kernel_shear_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, cons
     	    res        += coeffs.c4*packed[get_index(x,y-1,z,vtxbuf_index)];
     	    res        += coeffs.c5*packed[get_index(x,y-2,z,vtxbuf_index)];
     	    res        += coeffs.c6*packed[get_index(x,y-3,z,vtxbuf_index)];
-	    ((AcReal*)in.ptr[vtxbuf_index])[unpacked_idx] = res;
+	    ((AcReal*)in.ptr[j])[unpacked_idx] = res;
     	}
     	else
     	{
@@ -335,15 +384,16 @@ kernel_shear_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, cons
     	    res        += coeffs.c4*packed[get_index(x,y+1,z,vtxbuf_index)];
     	    res        += coeffs.c5*packed[get_index(x,y+2,z,vtxbuf_index)];
     	    res        += coeffs.c6*packed[get_index(x,y+3,z,vtxbuf_index)];
-	    ((AcReal*)in.ptr[vtxbuf_index])[unpacked_idx] = res;
+	    ((AcReal*)in.ptr[j])[unpacked_idx] = res;
     	}
+	++vtxbuf_index;
     }
     KERNEL_POSTFIX
 }
 
 static __global__ void
 kernel_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, const float* single_packed, const __half* half_packed, const int3 vba_start, const int3 dims,
-                           size_t num_vtxbufs, const bool reverse_y, const AcPrecision comm_precision)
+                           const AcFieldMask fields, const bool reverse_y, const AcPrecision comm_precision)
 {
     KERNEL_DIMS_PREFIX
     const int i_packed = threadIdx.x + blockIdx.x * blockDim.x;
@@ -373,32 +423,32 @@ kernel_partial_unpack_data(GpuVtxBufHandles in, const AcReal* packed, const floa
     size_t double_offset = 0;
     size_t single_offset = 0;
     size_t half_offset = 0;
-     for (size_t i = 0; i < num_vtxbufs; ++i)
+     for (int j = 0; j < AC_FIELD_MASK_NUM_FIELDS; ++j)
      {
-	     const int j = in.field[i];
+	     if(!ac_field_selected(fields,j)) continue;
     	     const int unpacked_idx = DEVICE_VARIABLE_VTXBUF_IDX(i_unpacked, j_unpacked, k_unpacked,VAL(vtxbuf_device_dims[j]));
 	     const AcPrecision storage = vtxbuf_device_precision[j];
 	     const AcPrecision comm    = ac_comm_precision(storage,comm_precision);
 	     if(comm == AC_SINGLE_PRECISION)
 	     {
 		const float val = single_packed[packed_idx + single_offset * vtxbuf_offset];
-		if(storage == AC_SINGLE_PRECISION) ((float*)in.ptr[i])[unpacked_idx]  = val;
-		else                               ((AcReal*)in.ptr[i])[unpacked_idx] = (AcReal)val;
+		if(storage == AC_SINGLE_PRECISION) ((float*)in.ptr[j])[unpacked_idx]  = val;
+		else                               ((AcReal*)in.ptr[j])[unpacked_idx] = (AcReal)val;
 		++single_offset;
 	     }
 	     else if(comm == AC_HALF_PRECISION)
 	     {
 		const __half val = half_packed[packed_idx + half_offset * vtxbuf_offset];
-		if(storage == AC_HALF_PRECISION)        ((__half*)in.ptr[i])[unpacked_idx] = val;
-		else if(storage == AC_SINGLE_PRECISION) ((float*)in.ptr[i])[unpacked_idx]  = ac_half_to_float(val);
-		else                                    ((AcReal*)in.ptr[i])[unpacked_idx] = (AcReal)ac_half_to_float(val);
+		if(storage == AC_HALF_PRECISION)        ((__half*)in.ptr[j])[unpacked_idx] = val;
+		else if(storage == AC_SINGLE_PRECISION) ((float*)in.ptr[j])[unpacked_idx]  = ac_half_to_float(val);
+		else                                    ((AcReal*)in.ptr[j])[unpacked_idx] = (AcReal)ac_half_to_float(val);
 		++half_offset;
 	     }
 	     else
 	     {
-	        ((AcReal*)in.ptr[i])[unpacked_idx] = packed[packed_idx + double_offset * vtxbuf_offset];
+	        ((AcReal*)in.ptr[j])[unpacked_idx] = packed[packed_idx + double_offset * vtxbuf_offset];
 #if AC_LAGRANGIAN_GRID
-             	((AcReal*)in.ptr[i])[unpacked_idx] += lagrangian_correction(double_offset, AC_COORDS, (int3){i_unpacked, j_unpacked, k_unpacked});
+             	((AcReal*)in.ptr[j])[unpacked_idx] += lagrangian_correction(j, AC_COORDS, (int3){i_unpacked, j_unpacked, k_unpacked});
 #endif
 		++double_offset;
 	     }
@@ -455,14 +505,10 @@ acKernelPackData(const cudaStream_t stream, const VertexBufferArray vba,
                    (unsigned int)ceil(dims.y / (double)tpb.y),
                    (unsigned int)ceil(dims.z / (double)tpb.z)};
 
-    GpuVtxBufHandles gpu_handles;
-    for(size_t i=0; i<num_vtxbufs; ++i)
-    {
-      gpu_handles.field[i] = vtxbufs[i];
-      gpu_handles.ptr[i] = vba.on_device.in[vtxbufs[i]];
-    }
+    const GpuVtxBufHandles gpu_handles = ac_get_vtxbuf_handles(vba);
+    const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     KERNEL_LAUNCH(kernel_partial_pack_data,bpg,tpb,0,stream)(gpu_handles,to_int3(vba_start), to_int3(dims), packed, single_packed, half_packed,
-                                                      num_vtxbufs, comm_precision);
+                                                      fields, comm_precision);
     ERRCHK_CUDA_KERNEL();
 
     return AC_SUCCESS;
@@ -480,13 +526,9 @@ acKernelPackDataRB(const cudaStream_t stream, const VertexBufferArray vba,
                    (unsigned int)ceil(dims.y / (double)tpb.y),
                    (unsigned int)ceil(dims.z / (double)tpb.z)};
 
-    GpuVtxBufHandles gpu_handles;
-    for(size_t i=0; i<num_vtxbufs; ++i)
-    {
-      gpu_handles.field[i] = vtxbufs[i];
-      gpu_handles.ptr[i] = vba.on_device.in[vtxbufs[i]];
-    }
-    KERNEL_LAUNCH(kernel_partial_pack_data_rb,bpg,tpb,0,stream)(gpu_handles, to_int3(vba_start), to_int3(dims), packed, num_vtxbufs,offset);
+    const GpuVtxBufHandles gpu_handles = ac_get_vtxbuf_handles(vba);
+    const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
+    KERNEL_LAUNCH(kernel_partial_pack_data_rb,bpg,tpb,0,stream)(gpu_handles, to_int3(vba_start), to_int3(dims), packed, fields, offset);
     ERRCHK_CUDA_KERNEL();
 
     return AC_SUCCESS;
@@ -517,14 +559,10 @@ acKernelUnpackData(const cudaStream_t stream,
     [[maybe_unused]] const dim3 bpg{(unsigned int)ceil(dims.x / (double)tpb.x),
                    (unsigned int)ceil(dims.y / (double)tpb.y),
                    (unsigned int)ceil(dims.z / (double)tpb.z)};
-    GpuVtxBufHandles gpu_handles;
-    for(size_t i=0; i<num_vtxbufs; ++i)
-    {
-      gpu_handles.field[i] = vtxbufs[i];
-      gpu_handles.ptr[i] = vba.on_device.in[vtxbufs[i]];
-    }
+    const GpuVtxBufHandles gpu_handles = ac_get_vtxbuf_handles(vba);
+    const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     KERNEL_LAUNCH(kernel_partial_unpack_data,bpg,tpb,0,stream)(gpu_handles,packed, single_packed, half_packed, to_int3(vba_start), to_int3(dims), 
-                                                        num_vtxbufs, reverse_y, comm_precision);
+                                                        fields, reverse_y, comm_precision);
     ERRCHK_CUDA_KERNEL();
     return AC_SUCCESS;
 }
@@ -542,14 +580,10 @@ acKernelShearUnpackData(const cudaStream_t stream, const AcRealPacked* packed,
     [[maybe_unused]] const dim3 bpg{(unsigned int)ceil(dims.x / (double)tpb.x),
                    (unsigned int)ceil(dims.y / (double)tpb.y),
                    (unsigned int)ceil(dims.z / (double)tpb.z)};
-    GpuVtxBufHandles gpu_handles;
-    for(size_t i=0; i<num_vtxbufs; ++i)
-    {
-      gpu_handles.field[i] = vtxbufs[i];
-      gpu_handles.ptr[i] = vba.on_device.in[vtxbufs[i]];
-    }
+    const GpuVtxBufHandles gpu_handles = ac_get_vtxbuf_handles(vba);
+    const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     KERNEL_LAUNCH(kernel_shear_partial_unpack_data,bpg,tpb,0,stream)(gpu_handles,packed, to_int3(vba_start), to_int3(dims), 
-                                                        num_vtxbufs, coeffs, offset);
+                                                        fields, num_vtxbufs, coeffs, offset);
     ERRCHK_CUDA_KERNEL();
     return AC_SUCCESS;
 }
@@ -569,14 +603,10 @@ acKernelMoveData(const cudaStream_t stream, const Volume src_start, const Volume
     [[maybe_unused]] const dim3 bpg{(unsigned int)ceil(src_dims.x / (double)tpb.x),
                    (unsigned int)ceil(src_dims.y / (double)tpb.y),
                    (unsigned int)ceil(src_dims.z / (double)tpb.z)};
-    GpuVtxBufHandles gpu_handles;
-    for(size_t i=0; i<num_vtxbufs; ++i)
-    {
-      gpu_handles.field[i] = vtxbufs[i];
-      gpu_handles.ptr[i] = vba.on_device.in[vtxbufs[i]];
-    }
+    const GpuVtxBufHandles gpu_handles = ac_get_vtxbuf_handles(vba);
+    const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     KERNEL_LAUNCH(kernel_partial_move_data,bpg,tpb,0,stream)(gpu_handles,to_int3(src_start), to_int3(dst_start), to_int3(src_dims) ,
-                                                        num_vtxbufs);
+                                                        fields);
     ERRCHK_CUDA_KERNEL();
     return AC_SUCCESS;
 }
