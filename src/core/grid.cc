@@ -3022,7 +3022,7 @@ get_reduce_outputs(const AcTaskGraph* graph)
 static std::vector<Profile>
 get_reduced_profiles(const AcTaskGraph* graph)
 {
-    std::vector<Profile> reduced_profiles{};
+    std::vector<Profile> res{};
     for (auto& task : graph->all_tasks) {
     	if(!task->isComputeTask()) continue;
 	//TP: skip inner halo regions to not count outputs multiple times
@@ -3032,10 +3032,10 @@ get_reduced_profiles(const AcTaskGraph* graph)
     	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
 	    if(grid.kernel_analysis_info[kernel].reduced_profiles[i])
-    	    	reduced_profiles.push_back(Profile(i));
+    	    	res.push_back(Profile(i));
 	}
     }
-    return reduced_profiles;
+    return res;
 }
 
 static void
@@ -3044,8 +3044,7 @@ preprocess_reduce_buffers(const AcTaskGraph* graph)
 	const auto reduce_outputs = get_reduce_outputs(graph);
     	for(const auto& output: reduce_outputs)
 		acDevicePreprocessScratchPad(grid.device,output.variable,output.type,output.op);
-	const auto reduced_profiles = get_reduced_profiles(graph);
-	for(const auto& profile: reduced_profiles)
+	for(const auto& profile: get_reduced_profiles(graph))
 		acDevicePreprocessScratchPad(grid.device,profile,AC_PROF_TYPE,AC_REDUCE_OP_SUM);
 }
 
