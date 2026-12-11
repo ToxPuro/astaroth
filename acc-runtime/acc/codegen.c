@@ -10697,6 +10697,10 @@ remove_dead_assignments(ASTNode* node, const ptr_set* vars_used)
 	if(check_symbol(NODE_ANY,var,FIELD3_STR,0)) return res;
 	//if(strstr(expr_type,"*")) return;
 	if(strstr(var,"AC_INTERNAL_gmem_")) return res;
+	//TP: in the analysis writes to input ptrs are renamed to AC_INTERNAL_run_const_*_array_here (see gen_kernel_input_params),
+	//    so they are no longer covered by the input params added as used vars in remove_dead_writes_in_func. Keep them since they are
+	//    observable, and dropping them would leave the locals that fed them set but unused.
+	if(strstr(var,"AC_INTERNAL_") && strstr(var,"array_here")) return res;
 	if(calls_non_pure_returning_func(node->rhs)) return res;
 	if(!ptr_set_contains(vars_used,var))
 	{
