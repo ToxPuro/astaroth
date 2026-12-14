@@ -911,9 +911,22 @@ write_to_index (const Field& field, const int&, const AcReal&)
 {
 	written_fields[field] |= AC_OUT_OF_BOUNDS_WRITE;
 }
+//TP: previous() calls inside long rolled loops (between ac_rolled_loop_begin/end, see loop_hoisting.h in acc).
+//    If all previous() calls on a field are like that stencilgen reads vba.out at the call instead of preloading
+//    the value at the start of the kernel, so that e.g. the rk updates of 32 dust species do not need 128 registers.
+//    Since writes go directly to vba.out the value read at the call would be the new one after a write,
+//    so a previous() call on a field written earlier in the kernel counts as static (preloaded).
+[[maybe_unused]] constexpr int AC_PREVIOUS_DYNAMIC_CALL = (1 << 3);
+AC_ANALYSIS_SHARED_STATIC int ac_rolled_loop_depth = 0;
+AC_ANALYSIS_SHARED_STATIC int previous_accessed_dynamically[NUM_ALL_FIELDS+NUM_PROFILES]{};
+AC_ANALYSIS_SHARED void ac_rolled_loop_begin() { ++ac_rolled_loop_depth; }
+AC_ANALYSIS_SHARED void ac_rolled_loop_end()   { --ac_rolled_loop_depth; }
 AC_ANALYSIS_SHARED AcReal
 previous_base(const Field& field)
 {
+	const bool written_before = (int)field < NUM_ALL_FIELDS && written_fields[field];
+	if(ac_rolled_loop_depth == 0 || written_before) previous_accessed_dynamically[field] = 0;
+	else if(!previous_accessed[field])               previous_accessed_dynamically[field] = 1;
 	previous_accessed[field] = 1;
 	return AcReal(1.0);
 }
@@ -1097,6 +1110,8 @@ reset_info_arrays()
     memset(field_has_ray_op,0, sizeof(field_has_ray_op));
     memset(written_fields, 0,    sizeof(written_fields));
     memset(previous_accessed, 0, sizeof(previous_accessed));
+    memset(previous_accessed_dynamically, 0, sizeof(previous_accessed_dynamically));
+    ac_rolled_loop_depth = 0;
     memset(incoming_ray_value_accessed, 0, sizeof(incoming_ray_value_accessed));
     memset(outgoing_ray_value_accessed, 0, sizeof(outgoing_ray_value_accessed));
     memset(written_complex_fields,0,sizeof(written_complex_fields));
@@ -1463,7 +1478,7 @@ main(int argc, char* argv[])
         }
         read_fields[j] |= previous_accessed[j];
       }
-      output_previous_accessed[k][j] = previous_accessed[j];
+      output_previous_accessed[k][j] = previous_accessed[j] | (previous_accessed_dynamically[j] ? AC_PREVIOUS_DYNAMIC_CALL : 0);
       for(int ray = 0; ray < NUM_RAYS; ++ray)
       {
       	output_incoming_ray_value_accessed[k][j][ray] = incoming_ray_value_accessed[j][ray];

@@ -117,6 +117,8 @@ intrinsic postprocess_reduce_result
 intrinsic ac_dummy_write
 intrinsic ac_dynamic_stencils_begin
 intrinsic ac_dynamic_stencils_end
+intrinsic ac_rolled_loop_begin
+intrinsic ac_rolled_loop_end
 intrinsic safe_access
 bool intrinsic ac_is_global
 

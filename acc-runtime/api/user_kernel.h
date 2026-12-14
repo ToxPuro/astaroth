@@ -86,6 +86,9 @@ ac_default_field_stride_bytes(const T)
 //TP: markers of the iteration-specific stencil calls hoisted in long rolled loops (see unroll_constant_loops), only used by the analysis
 #define ac_dynamic_stencils_begin()
 #define ac_dynamic_stencils_end()
+//TP: markers around the bodies of long rolled loops (see loop_hoisting.h), only used by the analysis of previous() calls
+#define ac_rolled_loop_begin()
+#define ac_rolled_loop_end()
 #define postprocess_reduce_result(DST,OP)
 
 #include "device_fields_info.h"

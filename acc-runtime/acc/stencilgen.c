@@ -97,6 +97,9 @@ typedef enum {
 static const int AC_STENCIL_CALL = (1 << 2);
 //TP: set together with AC_STENCIL_CALL if the stencil is called on the field only in the hoisted iteration-specific calls of long rolled loops (see loop_hoisting.h)
 static const int AC_STENCIL_DYNAMIC_CALL = (1 << 3);
+//TP: set in previous_accessed if all previous() calls on the field are inside long rolled loops and the field is not written before them,
+//    then the previous value is read at the call instead of being preloaded at the start of the kernel (see loop_hoisting.h)
+static const int AC_PREVIOUS_DYNAMIC_CALL = (1 << 3);
 static bool stencil_reads_use_base_pointer(const int curr_kernel);
 bool has_buffered_writes(const char* kernel_name);
 
@@ -2129,7 +2132,7 @@ prefetch_output_elements_and_gen_prev_function(const bool gen_mem_accesses, cons
   }
   for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
   {
-    if(previous_accessed[cur_kernel][original_field])
+    if(previous_accessed[cur_kernel][original_field] && !(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL))
     {
       const int field = get_original_index(field_remappings,original_field);
       printf("const auto f%s_prev = (AcReal)((%s)vba.out[%s])[idx];", field_names[field], get_ptr_type(field), field_names[field]);
@@ -2140,7 +2143,12 @@ prefetch_output_elements_and_gen_prev_function(const bool gen_mem_accesses, cons
          "{ switch (field) {");
   for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
   {
-    if(previous_accessed[cur_kernel][original_field])
+    if(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL)
+    {
+      const int field = get_original_index(field_remappings,original_field);
+      printf("case %s: { return (AcReal)((%s)vba.out[%s])[idx]; }", field_names[field], get_ptr_type(field), field_names[field]);
+    }
+    else if(previous_accessed[cur_kernel][original_field])
     {
       const int field = get_original_index(field_remappings,original_field);
       printf("case %s: { return f%s_prev; }", field_names[field], field_names[field]);

@@ -12423,6 +12423,7 @@ fold_const_int_addition(ASTNode* node)
 	replace_node(node,res);
 }
 #include "loop_hoisting.h"
+#include "loop_fusion.h"
 void
 generate_fields_info(const ASTNode* root)
 {
@@ -12711,6 +12712,12 @@ generate_minimized_code(ASTNode* root, const bool gen_mem_accesses, const combin
   	        	remove_dead_writes(root);
   	      		gen_constexpr_info(root,gen_mem_accesses);
   	        }
+		//TP: only after the elimination of the known conditionals since before it the loops are in different conditionals
+		if(!getenv("AC_NO_LOOP_FUSION") && fuse_loops_and_contract_arrays(root))
+		{
+  	        	remove_dead_writes(root);
+  	      		gen_constexpr_info(root,gen_mem_accesses);
+		}
 		dedup_optimized_kernels(root,info);
 
   	        FILE* fp = fopen("ac_minimized_code.ac.raw","w");
