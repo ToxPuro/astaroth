@@ -364,7 +364,7 @@ acGetRealScratchpadSize(const size_t i)
 // the compiler to always pass arrays to functions as references before
 // re-enabling)
 
-#define suppress_unused_warning(X) (void)X
+#define suppress_unused_warning(...) (void)(__VA_ARGS__)
 #define longlong long long
 #define size(arr) (int)(sizeof(arr) / sizeof(arr[0])) // Leads to bugs if the user
 #define error_message(error,message) 

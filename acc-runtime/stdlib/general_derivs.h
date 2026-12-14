@@ -4143,7 +4143,7 @@ coarse_derxz_stencil(Field f)
 #endif
 
 #define AC_GEN_DERX_WITH_EXTENSION(NAME,STENCIL_NAME,EXTENSION_NAME) \
-	elemental NAME##EXTENSION_NAME(Field f) \
+	inline elemental NAME##EXTENSION_NAME(Field f) \
 	{ \
         	if (AC_dimension_inactive.x) \
 		{ \
@@ -4195,7 +4195,7 @@ derx(Profile<X> prof)
 
 
 #define AC_GEN_DERY_WITH_EXTENSION(NAME,STENCIL_NAME,EXTENSION_NAME) \
-	elemental NAME##EXTENSION_NAME(Field f) \
+	inline elemental NAME##EXTENSION_NAME(Field f) \
 	{ \
         	if (AC_dimension_inactive.y) \
 		{ \
@@ -4264,7 +4264,7 @@ dery(Profile<Y> prof)
 }
 
 #define AC_GEN_DERZ_WITH_EXTENSION(NAME,STENCIL,EXTENSION_NAME) \
-	elemental NAME##EXTENSION_NAME(Field f) \
+	inline elemental NAME##EXTENSION_NAME(Field f) \
 	{ \
 		if (AC_dimension_inactive.z) \
 		{ \
@@ -4329,7 +4329,7 @@ derz(Profile<Z> prof)
 }
 
 #define AC_GEN_DERXX_WITH_EXTENSION(NAME,STENCIL,DERX,EXTENSION_NAME) \
-elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
+inline elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
 { \
 	res = 0.0 \
 	suppress_unused_warning(f) \
@@ -4346,7 +4346,7 @@ elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
 	} \
 	return res \
 } \
-elemental NAME##EXTENSION_NAME(Field f) \
+inline elemental NAME##EXTENSION_NAME(Field f) \
 { \
 	return NAME##EXTENSION_NAME(f,AC_inv_ds_2.x) \
 }
@@ -4401,7 +4401,7 @@ derxx(Profile<X> prof)
 
 
 #define AC_GEN_DERYY_WITH_EXTENSION(NAME,STENCIL,DERY,EXTENSION_NAME) \
-elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
+inline elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
 { \
 	if (AC_dimension_inactive.y) \
 	{ \
@@ -4435,7 +4435,7 @@ elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
 		return res \
 	} \
 } \
-elemental NAME##EXTENSION_NAME(Field f) \
+inline elemental NAME##EXTENSION_NAME(Field f) \
 { \
 	return NAME##EXTENSION_NAME(f,AC_inv_ds_2.y) \
 }
@@ -4546,7 +4546,7 @@ deryy(Profile<Y> prof)
 }
 
 #define AC_GEN_DERZZ_WITH_EXTENSION(NAME,STENCIL,DERZ,EXTENSION_NAME) \
-elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
+inline elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
 { \
 	if (AC_dimension_inactive.z) \
 	{ \
@@ -4585,7 +4585,7 @@ elemental NAME##EXTENSION_NAME(Field f, real inv_spacing_2) \
 		return res \
 	}\
 }  \
-elemental NAME##EXTENSION_NAME(Field f) \
+inline elemental NAME##EXTENSION_NAME(Field f) \
 { \
 	return NAME##EXTENSION_NAME(f,AC_inv_ds_2.z) \
 } 
@@ -4688,7 +4688,7 @@ derzz(Profile<Z> prof)
 }
 
 
-derxy(Field f)
+inline derxy(Field f)
 {
 	if (AC_dimension_inactive.x || AC_dimension_inactive.y)
 	{
@@ -4737,7 +4737,7 @@ derxy(Field f)
 }
 #define deryx derxy
 
-derxz(Field f)
+inline derxz(Field f)
 {
 	if (AC_dimension_inactive.x || AC_dimension_inactive.z)
 	{
@@ -4787,7 +4787,7 @@ derxz(Field f)
 
 #define derzx derxz
 
-deryz(Field f)
+inline deryz(Field f)
 {
 	if (AC_dimension_inactive.y || AC_dimension_inactive.z)
 	{
@@ -4841,7 +4841,7 @@ deryz(Field f)
 
 #define derzy deryz
 
-der3x(Field f)
+inline der3x(Field f)
 {
 	if (AC_dimension_inactive.x)
 	{
@@ -4854,7 +4854,7 @@ der3x(Field f)
 	}
 }
 
-der3y(Field f)
+inline der3y(Field f)
 {
 	if (AC_dimension_inactive.y)
 	{
@@ -4877,7 +4877,7 @@ der3y(Field f)
 	}
 }
 
-der3z(Field f)
+inline der3z(Field f)
 {
 	if (AC_dimension_inactive.z)
 	{
@@ -4896,7 +4896,7 @@ der3z(Field f)
 	}
 }
 
-der4x(Field f)
+inline der4x(Field f)
 {
 	if (AC_dimension_inactive.x)
 	{
@@ -4909,7 +4909,7 @@ der4x(Field f)
 	}
 }
 
-der4y(Field f)
+inline der4y(Field f)
 {
 	if (AC_dimension_inactive.y)
 	{
@@ -4936,7 +4936,7 @@ der4y(Field f)
 	}
 }
 
-der4z(Field f)
+inline der4z(Field f)
 {
 	if (AC_dimension_inactive.z)
 	{
@@ -4956,7 +4956,7 @@ der4z(Field f)
 	}
 }
 
-der4x2y(Field f)
+inline der4x2y(Field f)
 {
 	if (AC_dimension_inactive.x || AC_dimension_inactive.y)
 	{
@@ -4972,7 +4972,7 @@ der4x2y(Field f)
 	}
 }
 
-der4y2x(Field f)
+inline der4y2x(Field f)
 {
 	if (AC_dimension_inactive.y || AC_dimension_inactive.x)
 	{
@@ -4988,7 +4988,7 @@ der4y2x(Field f)
 	}
 }
 
-der4y2z(Field f)
+inline der4y2z(Field f)
 {
 	if (AC_dimension_inactive.y || AC_dimension_inactive.z)
 	{
@@ -5004,7 +5004,7 @@ der4y2z(Field f)
 	}
 }
 
-der4z2y(Field f)
+inline der4z2y(Field f)
 {
 	if (AC_dimension_inactive.z || AC_dimension_inactive.y)
 	{
@@ -5020,7 +5020,7 @@ der4z2y(Field f)
 	}
 }
 
-der4z2x(Field f)
+inline der4z2x(Field f)
 {
 	if (AC_dimension_inactive.z || AC_dimension_inactive.x)
 	{
@@ -5036,7 +5036,7 @@ der4z2x(Field f)
 	}
 }
 
-der4x2z(Field f)
+inline der4x2z(Field f)
 {
 	if (AC_dimension_inactive.x || AC_dimension_inactive.z)
 	{
@@ -5052,14 +5052,14 @@ der4x2z(Field f)
 	}
 }
 
-der2i2j2k(Field f)
+inline der2i2j2k(Field f)
 {
 	suppress_unused_warning(f)
 	fatal_error_message(true,"NOT implemented der2i2j2k\n")
 	return 0.0
 }
 
-der5x(Field f)
+inline der5x(Field f)
 {
 	if (AC_dimension_inactive.x)
 	{
@@ -5071,7 +5071,7 @@ der5x(Field f)
 		return der5x_stencil(f)
 	}
 }
-der5y(Field f)
+inline der5y(Field f)
 {
 	if (AC_dimension_inactive.y)
 	{
@@ -5100,7 +5100,7 @@ der5y(Field f)
 	}
 }
 
-der5z(Field f)
+inline der5z(Field f)
 {
 	if (AC_dimension_inactive.z)
 	{
@@ -5121,7 +5121,7 @@ der5z(Field f)
 	}
 }
 
-der5z1y(Field f)
+inline der5z1y(Field f)
 {
 	if (AC_dimension_inactive.z || AC_dimension_inactive.y)
 	{
@@ -5137,7 +5137,7 @@ der5z1y(Field f)
 	}
 }
 
-der5z1x(Field f)
+inline der5z1x(Field f)
 {
 	if (AC_dimension_inactive.z || AC_dimension_inactive.x)
 	{
@@ -5153,7 +5153,7 @@ der5z1x(Field f)
 	}
 }
 
-der5y1z(Field f)
+inline der5y1z(Field f)
 {
 	if (AC_dimension_inactive.y || AC_dimension_inactive.z)
 	{
@@ -5169,7 +5169,7 @@ der5y1z(Field f)
 	}
 }
 
-der5y1x(Field f)
+inline der5y1x(Field f)
 {
 	if (AC_dimension_inactive.y || AC_dimension_inactive.x)
 	{
@@ -5185,7 +5185,7 @@ der5y1x(Field f)
 	}
 }
 
-der5x1z(Field f)
+inline der5x1z(Field f)
 {
 	if (AC_dimension_inactive.x || AC_dimension_inactive.z)
 	{
@@ -5201,7 +5201,7 @@ der5x1z(Field f)
 	}
 }
 
-der5x1y(Field f)
+inline der5x1y(Field f)
 {
 	if (AC_dimension_inactive.x || AC_dimension_inactive.y)
 	{
@@ -5218,7 +5218,7 @@ der5x1y(Field f)
 }
 
 //TP: corresponds to der6_main
-der6x(Field f)
+inline der6x(Field f)
 {
 	if (AC_dimension_inactive.x)
 	{
@@ -5230,7 +5230,7 @@ der6x(Field f)
 		return der6x_stencil(f)*AC_inv_ds_6.x
 	}
 }
-der6x_exp(Field f)
+inline der6x_exp(Field f)
 {
 	if (AC_dimension_inactive.x)
 	{
@@ -5242,7 +5242,7 @@ der6x_exp(Field f)
 		return der6x_exp_stencil(f)*AC_inv_ds_6.x
 	}
 }
-der6y(Field f)
+inline der6y(Field f)
 {
 	if (AC_dimension_inactive.y)
 	{
@@ -5269,7 +5269,7 @@ der6y(Field f)
 		return der6y_stencil(f)*coordinate_factor*AC_inv_ds_6.y
 	}
 }
-der6y_exp(Field f)
+inline der6y_exp(Field f)
 {
 	if (AC_dimension_inactive.y)
 	{
@@ -5297,7 +5297,7 @@ der6y_exp(Field f)
 	}
 }
 
-der6z(Field f)
+inline der6z(Field f)
 {
 	if (AC_dimension_inactive.z)
 	{
@@ -5324,7 +5324,7 @@ der6z(Field f)
 	}
 }
 
-der6z_exp(Field f)
+inline der6z_exp(Field f)
 {
 	if (AC_dimension_inactive.z)
 	{
@@ -5346,7 +5346,7 @@ der6z_exp(Field f)
 	}
 }
 
-derx_upwd(Field f)
+inline derx_upwd(Field f)
 {
 	if (AC_dimension_inactive.x)
 	{
@@ -5375,7 +5375,7 @@ derx_upwd(Field f)
 #endif
 	}
 }
-dery_upwd(Field f)
+inline dery_upwd(Field f)
 {
 	if (AC_dimension_inactive.y)
 	{
@@ -5416,7 +5416,7 @@ dery_upwd(Field f)
 	}
 }
 
-derz_upwd(Field f)
+inline derz_upwd(Field f)
 {
 	if (AC_dimension_inactive.z)
 	{
@@ -5455,7 +5455,7 @@ derz_upwd(Field f)
 	}
 }
 
-elemental der4x_ignore_spacing(Field f)
+inline elemental der4x_ignore_spacing(Field f)
 {
 	if (AC_dimension_inactive.x)
 	{
@@ -5467,7 +5467,7 @@ elemental der4x_ignore_spacing(Field f)
 		return der4x_stencil(f)
 	}
 }
-elemental der4y_ignore_spacing(Field f)
+inline elemental der4y_ignore_spacing(Field f)
 {
 	if (AC_dimension_inactive.y)
 	{
@@ -5479,7 +5479,7 @@ elemental der4y_ignore_spacing(Field f)
 		return der4y_stencil(f)
 	}
 }
-elemental der4z_ignore_spacing(Field f)
+inline elemental der4z_ignore_spacing(Field f)
 {
 	if (AC_dimension_inactive.z)
 	{
@@ -5493,7 +5493,7 @@ elemental der4z_ignore_spacing(Field f)
 }
 
 
-elemental der6x_ignore_spacing(Field f)
+inline elemental der6x_ignore_spacing(Field f)
 {
 	if (AC_dimension_inactive.x)
 	{
@@ -5505,7 +5505,7 @@ elemental der6x_ignore_spacing(Field f)
 		return der6x_stencil(f)
 	}
 }
-elemental der6y_ignore_spacing(Field f)
+inline elemental der6y_ignore_spacing(Field f)
 {
 	if (AC_dimension_inactive.y)
 	{
@@ -5517,7 +5517,7 @@ elemental der6y_ignore_spacing(Field f)
 		return der6y_stencil(f)
 	}
 }
-elemental der6z_ignore_spacing(Field f)
+inline elemental der6z_ignore_spacing(Field f)
 {
 	if (AC_dimension_inactive.z)
 	{
@@ -5530,7 +5530,7 @@ elemental der6z_ignore_spacing(Field f)
 	}
 }
 
-derx_upwind(Field f, real vec)
+inline derx_upwind(Field f, real vec)
 {
 	//TP: to get both stencil correctly generated we compute both always
 	left = derx_upwind_left(f)
@@ -5539,7 +5539,7 @@ derx_upwind(Field f, real vec)
 	return right
 }
 
-dery_upwind(Field f, real vec)
+inline dery_upwind(Field f, real vec)
 {
 	//TP: to get both stencil correctly generated we compute both always
 	down = dery_upwind_down(f)
@@ -5548,7 +5548,7 @@ dery_upwind(Field f, real vec)
 	return up
 }
 
-derz_upwind(Field f, real vec)
+inline derz_upwind(Field f, real vec)
 {
 	//TP: to get both stencil correctly generated we compute both always
 	back  = derz_upwind_back(f)
@@ -5557,17 +5557,17 @@ derz_upwind(Field f, real vec)
 	return front
 }
 
-der2x2y(Field f)
+inline der2x2y(Field f)
 {
 	return der2x2y_stencil(f)*AC_inv_ds_2.x*AC_inv_ds_2.y
 }
 
-der2x2z(Field f)
+inline der2x2z(Field f)
 {
 	return der2x2y_stencil(f)*AC_inv_ds_2.x*AC_inv_ds_2.z
 }
 
-der2y2z(Field f)
+inline der2y2z(Field f)
 {
 	return der2x2y_stencil(f)*AC_inv_ds_2.y*AC_inv_ds_2.z
 }
@@ -5645,21 +5645,21 @@ der2y2z(Field f)
 #define AC_SHIFTED_DER1_1 (9.0/8.0)
 #define AC_SHIFTED_DER1_2 (-1.0/24.0)
 #if defined(STENCIL_ORDER) && (STENCIL_ORDER == 0 || STENCIL_ORDER == 2)
-derx_shifted_stencil(Field a, Field b)
+inline derx_shifted_stencil(Field a, Field b)
 {
 	suppress_unused_warning(a)
 	suppress_unused_warning(b)
 	fatal_error_message(true,"derx_shifted requires STENCIL_ORDER >= 4!\n");
 	return 0.0
 }
-dery_shifted_stencil(Field a, Field b)
+inline dery_shifted_stencil(Field a, Field b)
 {
 	suppress_unused_warning(a)
 	suppress_unused_warning(b)
 	fatal_error_message(true,"dery_shifted requires STENCIL_ORDER >= 4!\n");
 	return 0.0
 }
-derz_shifted_stencil(Field a, Field b)
+inline derz_shifted_stencil(Field a, Field b)
 {
 	suppress_unused_warning(a)
 	suppress_unused_warning(b)
@@ -5691,7 +5691,7 @@ PairSum Stencil derz_shifted_stencil {
  * Calculates d(a*b)/dx at x - dx/2 (4th-order staggered derivative).
  * Not supported on nonequidistant grids since the grid spacing would be needed at the shifted point.
  */
-derx_shifted(Field a, Field b)
+inline derx_shifted(Field a, Field b)
 {
 	if (AC_dimension_inactive.x)
 	{
@@ -5708,7 +5708,7 @@ derx_shifted(Field a, Field b)
  * The coordinate factors do not depend on y so they are the same at the shifted point.
  * Not supported on nonequidistant grids since the grid spacing would be needed at the shifted point.
  */
-dery_shifted(Field a, Field b)
+inline dery_shifted(Field a, Field b)
 {
 	if (AC_dimension_inactive.y)
 	{
@@ -5734,7 +5734,7 @@ dery_shifted(Field a, Field b)
  * The coordinate factors do not depend on z so they are the same at the shifted point.
  * Not supported on nonequidistant grids since the grid spacing would be needed at the shifted point.
  */
-derz_shifted(Field a, Field b)
+inline derz_shifted(Field a, Field b)
 {
 	if (AC_dimension_inactive.z)
 	{

@@ -6,7 +6,7 @@
  * and m = ∇f.
  * f is needed for corrections for curvilinear coordinates.
  */
-u_dot_grad(Field3 f, Matrix m,real3 u){
+inline u_dot_grad(Field3 f, Matrix m,real3 u){
 	suppress_unused_warning(f)
 	real3 res = m*u
 	if(AC_coordinate_system == AC_SPHERICAL_COORDINATES)
@@ -43,7 +43,7 @@ u_dot_grad(Matrix m,real3 v){
  * where u is a vector field and f is a scalar field and gradf = ∇f.
  * At the moment only normal advection implemented.
  */
-u_dot_grad_alt(Field f,real3 gradf,real3 u,int advec_type){
+inline u_dot_grad_alt(Field f,real3 gradf,real3 u,int advec_type){
 	suppress_unused_warning(f)
 	if(advec_type == 0)
 	{
@@ -92,21 +92,21 @@ u_dot_grad_mat_upwd(k,c,uu)
  * Calculates ∇f
  * ,where f is a scalar field
  */
-gradient(Field s) {
+inline gradient(Field s) {
     return real3(derx(s), dery(s), derz(s))
 }
 /**
  * Calculates ∇v
  * ,where v is a vector field
  */
-gradient_tensor(Field3 v) {
+inline gradient_tensor(Field3 v) {
 	return Matrix(
 			gradient(v.x),
 			gradient(v.y),
 			gradient(v.z)
 		     )
 }
-gradient_tensor(Field3 v, Field s)
+inline gradient_tensor(Field3 v, Field s)
 {
      grads = gradient(s)
      vij   = gradient_tensor(v)
@@ -133,7 +133,7 @@ gradient_tensor(Field3 v, Field s)
  * c and k depend on the order of stencil used for the advection term
  * where upwinding is to be applied.
  */
-elemental gradient_upwd(Field s) {
+inline elemental gradient_upwd(Field s) {
     return real3(derx_upwd(s), dery_upwd(s), derz_upwd(s))
 }
 
@@ -143,16 +143,16 @@ elemental gradient_upwd(Field s) {
  * Calculates g,
  * where g_i = (∂^2/∂_i)s
  */
-elemental gradient2(Field s) {
+inline elemental gradient2(Field s) {
     return real3(derxx(s), deryy(s), derzz(s))
 }
 
 /**
-elemental gradient3(Field s) {
+inline elemental gradient3(Field s) {
     return real3(derx(s), dery(s), derz(s))
 }
 
-elemental gradient4(Field s) {
+inline elemental gradient4(Field s) {
     return real3(derx(s), dery(s), derz(s))
 }
 **/
@@ -161,15 +161,15 @@ elemental gradient4(Field s) {
  * Calculates g,
  * where g_i = (∂^5/∂_i)s
  */
-elemental gradient5(Field s) {
+inline elemental gradient5(Field s) {
     return real3(der5x(s), der5y(s), der5z(s))
 }
 
-elemental gradient6(Field s) {
+inline elemental gradient6(Field s) {
     return real3(der6x(s), der6y(s), der6z(s))
 }
 
-elemental gradient6_ignore_spacing(Field s) {
+inline elemental gradient6_ignore_spacing(Field s) {
     return real3(der6x_ignore_spacing(s), der6y_ignore_spacing(s), der6z_ignore_spacing(s))
 }
 
@@ -187,7 +187,7 @@ elemental gradient6_upwd(s) {
 /**
  * Calculates ∇·v
  */
-divergence(Field3 v) {
+inline divergence(Field3 v) {
     g = derx(v.x) + dery(v.y) + derz(v.z)
 
 
@@ -205,7 +205,7 @@ divergence(Field3 v) {
 /**
  * Calculates ∇^2·v
  */
-divergence_2nd(Field3 v) {
+inline divergence_2nd(Field3 v) {
     g = derx_2nd(v.x) + dery_2nd(v.y) + derz_2nd(v.z)
 
 
@@ -257,7 +257,7 @@ divergence(Matrix m, real3 a)
 /**
  * Computes ∇ × v
  */
-curl(Field3 v) {
+inline curl(Field3 v) {
     g = real3(dery(v.z) - derz(v.y), derz(v.x) - derx(v.z), derx(v.y) - dery(v.x))
     if(AC_coordinate_system == AC_SPHERICAL_COORDINATES)
     {
@@ -321,7 +321,7 @@ covariant_curl(Matrix m, real3 v)
  * Computes the Hessian of v,
  * where v is a scalar field.
  */
-hessian(Field v)
+inline hessian(Field v)
 {
 	return Matrix(
 			real3(derxx(v), derxy(v), derxz(v)),
@@ -336,7 +336,7 @@ hessian(Field v)
  * where g_upper holds the inverse metric as a symmetric tensor in the order
  * (11,22,33,12,23,13) and contracted_gamma is the contracted connection Γ_j.
  */
-laplace_metric(Field s, real[] g_upper, real3 contracted_gamma)
+inline laplace_metric(Field s, real[] g_upper, real3 contracted_gamma)
 {
 	grad_s = gradient(s)
 	g_dot_gamma = real3(
@@ -353,7 +353,7 @@ laplace_metric(Field s, real[] g_upper, real3 contracted_gamma)
  * Computes a 3x3x3 tensor T,
  * where T_ijk = (∂^2/∂_j∂_k)v_i and v is a vector field.
  */
-del2fi_dxjk(Field3 v)
+inline del2fi_dxjk(Field3 v)
 {
 	return Tensor(
 			hessian(v.x),
@@ -366,7 +366,7 @@ del2fi_dxjk(Field3 v)
  * where T_ijk = (∇j∇k)v_i,
  * m = ∇v (not contravariant) and v is a vector field.
  */
-get_d2A(Field3 v, Matrix m)
+inline get_d2A(Field3 v, Matrix m)
 {
 	Tensor res = del2fi_dxjk(v)
 	if(AC_coordinate_system == AC_SPHERICAL_COORDINATES)
@@ -396,7 +396,7 @@ get_d2A(Field3 v, Matrix m)
  * Computes a 3x3x3 a contravariant tensor T,
  * where T_ijk = (∇j∇k)v_i and v is a vector field.
  */
-get_d2A(Field3 v)
+inline get_d2A(Field3 v)
 {
 	Tensor res = del2fi_dxjk(v)
 	if(AC_coordinate_system == AC_SPHERICAL_COORDINATES)
@@ -427,7 +427,7 @@ get_d2A(Field3 v)
  * Computes the jacobian of b,
  * where b = ∇ × v
  */
-bij(Field3 v)
+inline bij(Field3 v)
 {
     	d2A = get_d2A(v)
 
@@ -468,7 +468,7 @@ bij(Field3 v)
  * Computes (∇^4)s,
  * where s is a scalar field. 
  */
-elemental del4(Field s) {
+inline elemental del4(Field s) {
   return der4x(s) + der4y(s) + der4z(s)
 }
 
@@ -476,7 +476,7 @@ elemental del4(Field s) {
  * Computes (∇^4)s (with unit spacing),
  * where s is a scalar field. 
  */
-elemental del4_ignore_spacing(Field f) {
+inline elemental del4_ignore_spacing(Field f) {
   return der4x_ignore_spacing(f) + der4y_ignore_spacing(f) + der4z_ignore_spacing(f)
 }
 
@@ -484,7 +484,7 @@ elemental del4_ignore_spacing(Field f) {
  * Computes (∇^6)s,
  * where s is a scalar field. 
  */
-elemental del6(Field s) {
+inline elemental del6(Field s) {
   return der6x(s) + der6y(s) + der6z(s)
 }
 
@@ -492,7 +492,7 @@ elemental del6(Field s) {
  * Computes (∇^6)s (with unit spacing),
  * where s is a scalar field. 
  */
-elemental del6_ignore_spacing(Field f) {
+inline elemental del6_ignore_spacing(Field f) {
   return der6x_ignore_spacing(f) + der6y_ignore_spacing(f) + der6z_ignore_spacing(f)
 }
 
@@ -504,7 +504,7 @@ elemental del6_ignore_spacing(Field f) {
 //    then one would combine all the coefficients off the different derivative
 //    stencils into one stencil and use that
 //    expression generated by Sympy
-der6x_exp(Field f) {
+inline der6x_exp(Field f) {
 	return exp(f)*
 		(
 		 	+derx(f)*derx(f)*derx(f)*derx(f)*derx(f)*derx(f)
@@ -521,7 +521,7 @@ der6x_exp(Field f) {
 		)
 
 }
-der6y_exp(Field f) {
+inline der6y_exp(Field f) {
 	return exp(f)*
 		(
 		 	+dery(f)*dery(f)*dery(f)*dery(f)*dery(f)*dery(f)
@@ -538,7 +538,7 @@ der6y_exp(Field f) {
 		)
 
 }
-der6z_exp(Field f) {
+inline der6z_exp(Field f) {
 	return exp(f)*
 		(
 		 	+derz(f)*derz(f)*derz(f)*derz(f)*derz(f)*derz(f)
@@ -561,7 +561,7 @@ der6z_exp(Field f) {
  * Computes (∇^6)exp(s),
  * where s is a scalar field. 
  */
-elemental del6_exp(Field f)
+inline elemental del6_exp(Field f)
 {
 	return der6x_exp(f) + der6y_exp(f) + der6z_exp(f)
 }
@@ -570,7 +570,7 @@ elemental del6_exp(Field f)
  * Computes (∇^6)(s),
  * where s is a scalar field and one of the directions is masked out
  */
-del6_masked(Field s, int mask)
+inline del6_masked(Field s, int mask)
 {
 	x = mask == 1 ? 0.0 : der6x(s)
 	y = mask == 2 ? 0.0 : der6y(s)
@@ -583,7 +583,7 @@ del6_masked(Field s, int mask)
  * where c and k are chosen to achieve upwinding and depend on the order of the advective term
  * s is a scalar field and one of the directions is masked out
  */
-del_upwd_masked(real3 velo, Field s, int mask)
+inline del_upwd_masked(real3 velo, Field s, int mask)
 {
         x = mask == 1 ? 0.0 : abs(velo.x)*derx_upwd(s)
         y = mask == 2 ? 0.0 : abs(velo.y)*dery_upwd(s)
@@ -595,7 +595,7 @@ del_upwd_masked(real3 velo, Field s, int mask)
  * Computes (∇^6)(s) in a 'strict' manner.
  * Not implemented
  */
-elemental del6_strict(Field s) {
+inline elemental del6_strict(Field s) {
 	suppress_unused_warning(s)
 	fatal_error_message(true,"NOT IMPLEMENTED del6_strict\n")
 	return 0.
@@ -605,7 +605,7 @@ elemental del6_strict(Field s) {
  * Calculates u·(∇f) in a upwinded manner,
  * where f is a scalar field and u is a vector field
  */
-elemental ugrad_upw(Field field, real3 velo){
+inline elemental ugrad_upw(Field field, real3 velo){
 
         return dot(velo,gradient(field)) - dot(abs(velo),gradient_upwd(field))
 }
@@ -614,7 +614,7 @@ elemental ugrad_upw(Field field, real3 velo){
  * Calculates u·(∇f) in a upwinded manner,
  * where f and u are vector fields.
  */
-elemental ugrad_upw(Field3 field, real3 velo){
+inline elemental ugrad_upw(Field3 field, real3 velo){
 
         return real3( dot(velo,gradient(field.x)) - dot(abs(velo),gradient_upwd(field.x)),
 		      dot(velo,gradient(field.y)) - dot(abs(velo),gradient_upwd(field.y)),
@@ -625,7 +625,7 @@ elemental ugrad_upw(Field3 field, real3 velo){
  * Calculates the upwind correction to u·(∇f),
  * where u is a vector and f a  scalar field.
  */
-del_upwd(real3 velo,Field field)
+inline del_upwd(real3 velo,Field field)
 {
 
 	real3 res = abs(velo)*gradient_upwd(field)
@@ -645,7 +645,7 @@ del_upwd(real3 velo,Field field)
  * Calculates the upwind correction to u·(∇f),
  * where u and f are vector fields.
  */
-del_upwd(real3 velo, Field3 field) {
+inline del_upwd(real3 velo, Field3 field) {
         return real3( dot(abs(velo),gradient_upwd(field.x)),
                       dot(abs(velo),gradient_upwd(field.y)),
                       dot(abs(velo),gradient_upwd(field.z)))
@@ -654,7 +654,7 @@ del_upwd(real3 velo, Field3 field) {
 /**
  * Calculates laplacian of s.
  */
-laplace(Field s) {
+inline laplace(Field s) {
     del2f = derxx(s) + deryy(s) + derzz(s)
     if(AC_coordinate_system == AC_CYLINDRICAL_COORDINATES)
     {
@@ -668,7 +668,7 @@ laplace(Field s) {
     return del2f
 }
 
-anisotropic_laplace(Field s, real3 coeffs)
+inline anisotropic_laplace(Field s, real3 coeffs)
 {
 	fatal_error_message(AC_coordinate_system != AC_CARTESIAN_COORDINATES,"Anisotropic laplace only implemented in Cartesian!\n");
 	return coeffs.x*derxx(s) + coeffs.y*deryy(s) + coeffs.z*derzz(s)
@@ -681,7 +681,7 @@ anisotropic_laplace_central_coeff(real3 coeffs) {
  * Calculates laplacian of s given the squares of the inverse spacings.
  * Most likely only correct in Cartesian.
  */
-laplace(Field s, real3 inv_spacing_2) {
+inline laplace(Field s, real3 inv_spacing_2) {
     del2f = derxx(s,inv_spacing_2.x) + deryy(s,inv_spacing_2.y) + derzz(s,inv_spacing_2.z)
     if(AC_coordinate_system == AC_CYLINDRICAL_COORDINATES)
     {
@@ -697,7 +697,7 @@ laplace(Field s, real3 inv_spacing_2) {
 /**
  * Calculates laplacian of s with 2nd order discretization.
  */
-laplace_2nd(Field s) {
+inline laplace_2nd(Field s) {
     del2f = derxx_2nd(s) + deryy_2nd(s) + derzz_2nd(s)
     if(AC_coordinate_system == AC_CYLINDRICAL_COORDINATES)
     {
@@ -715,7 +715,7 @@ laplace_2nd(Field s) {
  * Calculates laplacian of s without the central point included.
  * (Useful for Jacobi and SOR)
  */
-laplace_neighbours(Field s) {
+inline laplace_neighbours(Field s) {
     del2f = derxx_neighbours(s) + deryy_neighbours(s) + derzz_neighbours(s)
     if(AC_coordinate_system == AC_CYLINDRICAL_COORDINATES)
     {
@@ -733,7 +733,7 @@ laplace_neighbours(Field s) {
  * Calculates laplacian of s in 2nd order without the central point included.
  * (Useful for Jacobi and SOR)
  */
-laplace_2nd_neighbours(Field s) {
+inline laplace_2nd_neighbours(Field s) {
     del2f = derxx_2nd_neighbours(s) + deryy_2nd_neighbours(s) + derzz_2nd_neighbours(s)
     if(AC_coordinate_system == AC_CYLINDRICAL_COORDINATES)
     {
@@ -752,7 +752,7 @@ laplace_2nd_neighbours(Field s) {
  * (Useful for Jacobi and SOR)
  * Uses the given spacings.
  */
-laplace_2nd_neighbours(Field s, real3 inv_spacings_2) {
+inline laplace_2nd_neighbours(Field s, real3 inv_spacings_2) {
     del2f = derxx_2nd_neighbours(s,inv_spacings_2.x) + deryy_2nd_neighbours(s,inv_spacings_2.y) + derzz_2nd_neighbours(s,inv_spacings_2.z)
     return del2f
 }
@@ -762,7 +762,7 @@ laplace_2nd_neighbours(Field s, real3 inv_spacings_2) {
  * (Useful for Jacobi and SOR)
  * Uses the given spacings.
  */
-laplace_neighbours(Field s, real3 inv_spacings_2) {
+inline laplace_neighbours(Field s, real3 inv_spacings_2) {
     del2f = derxx_neighbours(s,inv_spacings_2.x) + deryy_neighbours(s,inv_spacings_2.y) + derzz_neighbours(s,inv_spacings_2.z)
     return del2f
 }
@@ -813,7 +813,7 @@ laplace_central_coeff_extended(real3 inv_spacings_2) {
 /**
  * Calculates the vector Laplacian of s
  */
-laplace(Field3 s) {
+inline laplace(Field3 s) {
 	d2A = get_d2A(s)
 	del2f = real3(
 			d2A[0][0][0] + d2A[1][1][0] + d2A[2][2][0],
@@ -927,7 +927,7 @@ traceless_strain(Matrix uij,divu,uu)
  * Computes the rate-of-strain tensor,
  * where v is the velocity.
  */
-traceless_rateof_strain(Field3 v) {
+inline traceless_rateof_strain(Field3 v) {
     Matrix S
 
     S[0][0] = (2.0 / 3.0) * derx(v.x) - (1.0 / 3.0) * (dery(v.y) + derz(v.z))
@@ -949,7 +949,7 @@ traceless_rateof_strain(Field3 v) {
  * Computes ∇(∇·v),
  * and m = ∇(v)
  */
-gradient_of_divergence(Field3 v,Matrix m) {
+inline gradient_of_divergence(Field3 v,Matrix m) {
     d2A = get_d2A(v,m)
     graddiv =
     real3(
@@ -969,7 +969,7 @@ gradient_of_divergence(Field3 v,Matrix m) {
 /**
  * Computes ∇(∇·v),
  */
-gradient_of_divergence(Field3 v) {
+inline gradient_of_divergence(Field3 v) {
 
     d2A = get_d2A(v)
     graddiv =
@@ -1022,7 +1022,7 @@ length(v) {
  * M_ij = (∂^2/∂_i)v_j,
  * and v is a vector field.
  */
-d2fi_dxj(Field3 v)
+inline d2fi_dxj(Field3 v)
 {
 	return Matrix(
 			gradient2(v.x),
@@ -1035,7 +1035,7 @@ d2fi_dxj(Field3 v)
  * Computes v·(∇f),
  * where v is a vector and f is a scalar field.
  */
-del6fj(Field f, real3 vec)
+inline del6fj(Field f, real3 vec)
 {
 	return vec.x*der6x(f) + vec.y*der6y(f) + vec.z*der6z(f)
 }
@@ -1043,7 +1043,7 @@ del6fj(Field f, real3 vec)
 /**
  * Computes ∇ × (∇ × v)
  */
-curlcurl(Field3 v)
+inline curlcurl(Field3 v)
 {
 	return gradient_of_divergence(v) - laplace(v)
 }
@@ -1052,7 +1052,7 @@ curlcurl(Field3 v)
 /**
  * Computes the Laplacian of s on the extended grid
  */
-laplace_extended(Field s) {
+inline laplace_extended(Field s) {
     del2f = derxx_extended(s) + deryy_extended(s) + derzz_extended(s)
     if(AC_coordinate_system == AC_CYLINDRICAL_COORDINATES)
     {
@@ -1069,7 +1069,7 @@ laplace_extended(Field s) {
 /**
  * Computes the Laplacian of s (without taking the central point into account) on the extended grid
  */
-laplace_neighbours_extended(Field s) {
+inline laplace_neighbours_extended(Field s) {
     del2f = derxx_neighbours_extended(s) + deryy_neighbours_extended(s) + derzz_neighbours_extended(s)
     if(AC_coordinate_system == AC_CYLINDRICAL_COORDINATES)
     {
@@ -1086,7 +1086,7 @@ laplace_neighbours_extended(Field s) {
 /**
  * Computes the Laplacian of s (without taking the central point into account) on the extended grid
  */
-laplace_neighbours_extended(Field s, real3 inv_spacings_2) {
+inline laplace_neighbours_extended(Field s, real3 inv_spacings_2) {
     del2f = derxx_neighbours_extended(s,inv_spacings_2.x) + deryy_neighbours_extended(s,inv_spacings_2.y) + derzz_neighbours_extended(s,inv_spacings_2.z)
     if(AC_coordinate_system == AC_CYLINDRICAL_COORDINATES)
     {
@@ -1103,7 +1103,7 @@ laplace_neighbours_extended(Field s, real3 inv_spacings_2) {
 /**
  * Calculates biharmonic operator delta(delta(s))
  */
-biharmonic(Field s) {
+inline biharmonic(Field s) {
     if(AC_coordinate_system != AC_CARTESIAN_COORDINATES)
     {
 	    fatal_error_message(true,"Biharmonic operator is only supported in Cartesian coordinates at the moment!\n")

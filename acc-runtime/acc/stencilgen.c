@@ -2143,20 +2143,49 @@ prefetch_output_elements_and_gen_prev_function(const bool gen_mem_accesses, cons
          "{ switch (field) {");
   for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
   {
-    if(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL)
-    {
-      const int field = get_original_index(field_remappings,original_field);
-      printf("case %s: { return (AcReal)((%s)vba.out[%s])[idx]; }", field_names[field], get_ptr_type(field), field_names[field]);
-    }
-    else if(previous_accessed[cur_kernel][original_field])
+    if(previous_accessed[cur_kernel][original_field] && !(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL))
     {
       const int field = get_original_index(field_remappings,original_field);
       printf("case %s: { return f%s_prev; }", field_names[field], field_names[field]);
     }
   }
-
-  printf("default: return (AcReal)NAN;"
-         "}");
+  //TP: the fields read on demand (previous() in long rolled loops) share one read through vba.out[field] per pointer type
+  //    instead of one case per field. The pointer type with the most such fields is served by the default branch.
+  const char* default_ptr_type = NULL;
+  {
+    int best = 0;
+    for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+    {
+      if(!(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL)) continue;
+      const char* type = get_ptr_type(get_original_index(field_remappings,original_field));
+      int count = 0;
+      for (int other = 0; other < NUM_ALL_FIELDS; ++other)
+        if((previous_accessed[cur_kernel][other] & AC_PREVIOUS_DYNAMIC_CALL) && !strcmp(type,get_ptr_type(get_original_index(field_remappings,other)))) ++count;
+      if(count > best) { best = count; default_ptr_type = type; }
+    }
+  }
+  {
+    const char* types[] = {"AcReal*","float*","__half*"};
+    for (size_t t = 0; t < sizeof(types)/sizeof(types[0]); ++t)
+    {
+      if(default_ptr_type && !strcmp(types[t],default_ptr_type)) continue;
+      bool any = false;
+      for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+      {
+        if(!(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL)) continue;
+        const int field = get_original_index(field_remappings,original_field);
+        if(strcmp(get_ptr_type(field),types[t])) continue;
+        printf("case %s:", field_names[field]);
+        any = true;
+      }
+      if(any) printf("{ return (AcReal)((%s)vba.out[field])[idx]; }", types[t]);
+    }
+  }
+  if(default_ptr_type)
+    printf("default: return (AcReal)((%s)vba.out[field])[idx];", default_ptr_type);
+  else
+    printf("default: return (AcReal)NAN;");
+  printf("}");
   printf("};");
 #endif
 }

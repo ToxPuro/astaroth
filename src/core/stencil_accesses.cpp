@@ -999,7 +999,7 @@ AC_INTERNAL_read_profile(const VecZProfile& profile, const int)
 	}
 	return (AcReal3){1.0,1.0,1.0};
 }
-#define suppress_unused_warning(X) (void)X
+#define suppress_unused_warning(...) (void)(__VA_ARGS__)
 
 AC_ANALYSIS_SHARED_STATIC std::vector<int> executed_nodes{};
 #define constexpr

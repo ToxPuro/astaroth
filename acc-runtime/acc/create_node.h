@@ -143,14 +143,19 @@ create_variable_definition(const ASTNode* lhs)
 static inline ASTNode*
 create_assignment(const ASTNode* lhs, const ASTNode* assign_expr, const char* op)
 {
-
-	return create_basic_statement(create_variable_definition
-		(
-			astnode_create(NODE_ASSIGNMENT,
-			      astnode_dup(lhs,NULL),
-			      create_assignment_body(assign_expr,op)
-			      )
-		));
+	//TP: the same structure as create_basic_statement(create_variable_definition(NODE_ASSIGNMENT(lhs,create_assignment_body(assign_expr,op))))
+	//    but lhs and assign_expr are copied only once: those helpers copy their (here freshly created) arguments again,
+	//    which made e.g. every inlined return copy its expression four times
+	ASTNode* expression_list = astnode_create(NODE_UNKNOWN,astnode_dup(assign_expr,NULL),NULL);
+	ASTNode* body            = astnode_create(NODE_UNKNOWN,create_assign_op(op),expression_list);
+	ASTNode* assignment      = astnode_create(NODE_ASSIGNMENT,astnode_dup(lhs,NULL),body);
+	ASTNode* var_def         = astnode_create(NODE_UNKNOWN,assignment,NULL);
+	astnode_set_postfix(";",var_def);
+	ASTNode* basic_statement = astnode_create(NODE_UNKNOWN,var_def,NULL);
+	basic_statement->token   = BASIC_STATEMENT;
+	ASTNode* res             = astnode_create(NODE_UNKNOWN,basic_statement,NULL);
+	res->token               = STATEMENT;
+	return res;
 }
 static inline ASTNode* create_arr_initializer(const ASTNode* elems)
 {

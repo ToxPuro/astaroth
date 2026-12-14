@@ -76,7 +76,7 @@ ac_default_field_stride_bytes(const T)
     if (!DCONST(AC_autotuning_at_work))                                        \
       printf(__VA_ARGS__);                                                     \
   }
-#define suppress_unused_warning(X) (void)X
+#define suppress_unused_warning(...) (void)(__VA_ARGS__)
 #define longlong long long
 #define size(arr)                                                              \
   (int)(sizeof(arr) / sizeof(arr[0])) // Leads to bugs if the user

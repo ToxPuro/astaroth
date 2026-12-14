@@ -3,7 +3,7 @@ Stencil value_stencil
 	[0][0][0] = 1
 }
 
-elemental
+inline elemental
 value(Field s) {
 	return value_stencil(s)
 }
