@@ -440,7 +440,11 @@ is_valid_configuration(const Volume dims, const Volume tpb, const AcKernel kerne
 	ERRCHK_CUDA_ALWAYS(
 		acOccupancyMaxActiveBlocksPerMultiprocessor(
 			&maxBlocksPerSM,
+#if AC_CONTIGUOUS_KERNELS_ONLY
+			(void*)kernels_contiguous[kernel],
+#else
 			(void*)kernels[kernel],
+#endif
 			tpb.x*tpb.y*tpb.z,
 			0
 	));
@@ -621,6 +625,14 @@ acRuntimeInit(const AcMeshInfo config)
 	fprintf(stderr, "AC ERROR: AC_abort_on_non_contiguous_kernel is set but Astaroth was built without the contiguous kernel variants (CMake option CONTIGUOUS_KERNELS=ON)\n");
 	fflush(stderr);
 	ERRCHK_ALWAYS(!abort_on_non_contiguous_kernel);
+  }
+#endif
+#if AC_CONTIGUOUS_KERNELS_ONLY
+  if (!abort_on_non_contiguous_kernel)
+  {
+	fprintf(stderr, "AC ERROR: Astaroth was built with only the contiguous kernel variants (CMake option CONTIGUOUS_KERNELS_ONLY=ON) so AC_abort_on_non_contiguous_kernel has to be set to true\n");
+	fflush(stderr);
+	ERRCHK_ALWAYS(abort_on_non_contiguous_kernel);
   }
 #endif
   raytracing_subblock = config[AC_raytracing_block_factors];
@@ -809,11 +821,16 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
 #if AC_CONTIGUOUS_KERNELS
   DeviceVertexBufferArrayContiguous contiguous_vba;
   const bool contiguous = vba.use_contiguous_kernels && get_contiguous_vba(kernel, vba, &contiguous_vba, NULL);
+#if AC_CONTIGUOUS_KERNELS_ONLY
+  //TP: the default kernel variants are not compiled so there is nothing to fall back to
+  if (!contiguous)
+#else
   if (vba.use_contiguous_kernels && !contiguous && abort_on_non_contiguous_kernel)
+#endif
   {
 	// Recheck to get the reason, only done when aborting so the normal check stays cheap
-	std::string reason;
-	get_contiguous_vba(kernel, vba, &contiguous_vba, &reason);
+	std::string reason = "vba.use_contiguous_kernels is false";
+	if (vba.use_contiguous_kernels) get_contiguous_vba(kernel, vba, &contiguous_vba, &reason);
 	fprintf(stderr, "AC ERROR: AC_abort_on_non_contiguous_kernel is set and kernel %s cannot use its contiguous variant: %s\n",
 	        kernel_names[kernel], reason.c_str());
 	fflush(stderr);
@@ -832,17 +849,23 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
 		return AC_SUCCESS;
 	}
 #endif
+#if !AC_CONTIGUOUS_KERNELS_ONLY
 	void* args[] = {(void*)&start,(void*)&end,(void*)&vba.on_device};
 	ERRCHK_CUDA(acLaunchCooperativeKernel((void*)kernels[kernel],bpg,tpb,args,smem,stream));
+#endif
   }
   else
   {
+#if AC_CONTIGUOUS_KERNELS_ONLY
+	KERNEL_VBA_LAUNCH(kernels_contiguous[kernel],bpg,tpb,smem,stream)(start,end,contiguous_vba);
+#else
 #if AC_CONTIGUOUS_KERNELS
 	if (contiguous)
 		KERNEL_VBA_LAUNCH(kernels_contiguous[kernel],bpg,tpb,smem,stream)(start,end,contiguous_vba);
 	else
 #endif
   		KERNEL_VBA_LAUNCH(kernels[kernel],bpg,tpb,smem,stream)(start,end,vba.on_device);
+#endif
 	(void)contiguous;
 	if (perform_error_check)
 	{
@@ -967,7 +990,7 @@ acBenchmarkKernel(AcKernel kernel, const int3 start, const int3 end,
 
   // Warmup
   ERRCHK_CUDA(acEventRecord(tstart));
-  KERNEL_LAUNCH(kernels[kernel],bpg, tpb, smem)(start, end, vba.on_device);
+  acLaunchKernelBase(kernel,start,end,vba,bpg,tpb,smem,0,false);
   ERRCHK_CUDA(acEventRecord(tstop));
   ERRCHK_CUDA(acEventSynchronize(tstop));
   ERRCHK_CUDA_KERNEL();
@@ -975,7 +998,7 @@ acBenchmarkKernel(AcKernel kernel, const int3 start, const int3 end,
 
   // Benchmark
   ERRCHK_CUDA(acEventRecord(tstart)); // Timing start
-  KERNEL_LAUNCH(kernels[kernel],bpg,tpb,smem)(start, end, vba.on_device);
+  acLaunchKernelBase(kernel,start,end,vba,bpg,tpb,smem,0,false);
   ERRCHK_CUDA(acEventRecord(tstop)); // Timing stop
   ERRCHK_CUDA(acEventSynchronize(tstop));
   ERRCHK_CUDA_KERNEL();

@@ -8072,7 +8072,10 @@ gen_user_kernels(const bool analysis_kernels)
   // a fixed sized buffer on the stack. It would be faster but could potentially
   // overflow and the code was generally more difficult to read.
   char *kernels_arr_impl = NULL;
-  my_asprintf(&kernels_arr_impl, "static const Kernel kernels[] = {\n");
+  //TP: with AC_CONTIGUOUS_KERNELS_ONLY the default variants are not compiled (see split_user_kernels)
+  //    so there is no kernels[] array, only kernels_contiguous[]
+  my_asprintf(&kernels_arr_impl, "%sstatic const Kernel kernels[] = {\n",
+              analysis_kernels ? "" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
   for (size_t i = 0; i < num_symbols[current_nest]; ++i) {
     if (symbol_table[i].tspecifier != KERNEL_STR)
       continue;
@@ -8083,7 +8086,7 @@ gen_user_kernels(const bool analysis_kernels)
   }
 
   char *impl_prev = kernels_arr_impl;
-  my_asprintf(&kernels_arr_impl, "%s};", impl_prev);
+  my_asprintf(&kernels_arr_impl, "%s};%s", impl_prev, analysis_kernels ? "" : "\n#endif");
   free(impl_prev);
 
   // Contiguous variants: same kernel bodies but take DeviceVertexBufferArrayContiguous,

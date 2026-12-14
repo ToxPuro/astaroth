@@ -288,6 +288,7 @@ typedef struct {
     // If true (default) acLaunchKernelBase launches the contiguous variant of a kernel
     // (smaller kernel parameter list) when all the fields the kernel uses are of the default
     // size (AC_mlocal, AcReal) and contiguous in memory. Only has an effect if built with AC_CONTIGUOUS_KERNELS=1.
+    // With AC_CONTIGUOUS_KERNELS_ONLY=1 it has to be true since only the contiguous variants exist.
     bool use_contiguous_kernels;
 
 } VertexBufferArray;

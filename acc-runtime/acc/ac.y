@@ -1198,9 +1198,12 @@ write_kernel_header_with_contiguous_variant(FILE* stream, const char* start, con
   fprintf(stream, "#if AC_CONTIGUOUS_KERNELS\n");
   fprintf(stream, "template <typename AcVbaT> static __device__ __forceinline__ void %.*s_ac_body%s;\n",
           name_len, name_begin, body_params);
+  //TP: with AC_CONTIGUOUS_KERNELS_ONLY only the contiguous variant is compiled
+  fprintf(stream, "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
   fprintf(stream, "%s%.*s(const int3 start, const int3 end, DeviceVertexBufferArray vba)"
                   "{%.*s_ac_body(start,end,vba);}\n",
           KERNEL_PREFIX, name_len, name_begin, name_len, name_begin);
+  fprintf(stream, "#endif\n");
   fprintf(stream, "%s%.*s" CONTIGUOUS_KERNEL_SUFFIX "(const int3 start, const int3 end, DeviceVertexBufferArrayContiguous vba)"
                   "{%.*s_ac_body(start,end,vba);}\n",
           KERNEL_PREFIX, name_len, name_begin, name_len, name_begin);
@@ -1308,7 +1311,10 @@ split_user_kernels(int num_output_kernel_files)
 
     const char* body_start = write_kernel_header_with_contiguous_variant(stream, kernel_starts[k], kernel_end);
     if (body_start == kernel_starts[k])
+    {
       fprintf(stderr, "AC WARNING: could not generate the contiguous variant of the kernel starting with: %.120s\n", kernel_starts[k]);
+      fprintf(stream, "#if AC_CONTIGUOUS_KERNELS_ONLY\n#error \"AC_CONTIGUOUS_KERNELS_ONLY: could not generate the contiguous variant of a kernel, see the acc warnings\"\n#endif\n");
+    }
 
     if (prune_constants)
       write_kernel_with_needed_constants(stream, &constants_info, body_start, kernel_end);

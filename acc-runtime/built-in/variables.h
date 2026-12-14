@@ -515,6 +515,7 @@ bool AC_no_null_array_checks = false;
  * if true, Astaroth aborts when a kernel launch cannot use the contiguous variant
  * (i.e. a field used by the kernel is not of the default size/precision or not contiguous in memory)
  * and reports the kernel and the offending field.
+ * Has to be true when built with CONTIGUOUS_KERNELS_ONLY=ON, since then there is no non-contiguous variant to fall back to.
  */
 bool AC_abort_on_non_contiguous_kernel = false;
 bool AC_no_logs = false;
