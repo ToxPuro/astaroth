@@ -818,15 +818,13 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
   }
   //TP: profile reduce scratchpads are allocated lazily on the first launch of a kernel reducing them
   acVBAAllocateProfileScratchpads(vba,kernel);
+#if AC_CONTIGUOUS_KERNELS_ONLY
+  vba.use_contiguous_kernels = true;
+#endif
 #if AC_CONTIGUOUS_KERNELS
   DeviceVertexBufferArrayContiguous contiguous_vba;
   const bool contiguous = vba.use_contiguous_kernels && get_contiguous_vba(kernel, vba, &contiguous_vba, NULL);
-#if AC_CONTIGUOUS_KERNELS_ONLY
-  //TP: the default kernel variants are not compiled so there is nothing to fall back to
-  if (!contiguous)
-#else
   if (vba.use_contiguous_kernels && !contiguous && abort_on_non_contiguous_kernel)
-#endif
   {
 	// Recheck to get the reason, only done when aborting so the normal check stays cheap
 	std::string reason = "vba.use_contiguous_kernels is false";
@@ -839,6 +837,7 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
 #else
   const bool contiguous = false;
 #endif
+
   if (is_coop_raytracing_kernel(kernel) && acSupportsCooperativeLaunches())
   {
 #if AC_CONTIGUOUS_KERNELS
@@ -856,14 +855,13 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
   }
   else
   {
-#if AC_CONTIGUOUS_KERNELS_ONLY
 	KERNEL_VBA_LAUNCH(kernels_contiguous[kernel],bpg,tpb,smem,stream)(start,end,contiguous_vba);
-#else
 #if AC_CONTIGUOUS_KERNELS
 	if (contiguous)
 		KERNEL_VBA_LAUNCH(kernels_contiguous[kernel],bpg,tpb,smem,stream)(start,end,contiguous_vba);
 	else
 #endif
+#if !AC_CONTIGUOUS_KERNELS_ONLY
   		KERNEL_VBA_LAUNCH(kernels[kernel],bpg,tpb,smem,stream)(start,end,vba.on_device);
 #endif
 	(void)contiguous;
