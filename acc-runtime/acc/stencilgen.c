@@ -2449,14 +2449,16 @@ gen_pair_stencil_functions(const int curr_kernel)
 }
 
 void printf_stencil_point(const int stencil, const int depth, const int height, const int width);
-//TP: the same sum over the stencil points as the preloads in gen_kernel_body but read through a pointer of its own
+//TP: the same sum over the stencil points as the preloads in gen_kernel_body but read through a pointer of its own.
+//    The field is the runtime argument of the stencil function (vba.in[field] works for both the default and the
+//    contiguous variants), so one body serves all on-demand fields sharing the pointer type and dimensions of original_field
 static void
 printf_on_demand_stencil(const int curr_kernel, const int original_field, const int stencil)
 {
   (void)curr_kernel;
-  printf("const %s const ac_on_demand_ptr = ((const %s)vba.in[%s])"
+  printf("const %s const ac_on_demand_ptr = ((const %s)vba.in[field])"
          " + DEVICE_VARIABLE_VTXBUF_IDX(vertexIdx.x,vertexIdx.y,vertexIdx.z,VAL(%s));",
-         get_ptr_type(original_field), get_ptr_type(original_field), field_names[original_field], vtxbuf_dims_str[original_field]);
+         get_ptr_type(original_field), get_ptr_type(original_field), vtxbuf_dims_str[original_field]);
   bool initialized = false;
   for (int depth = 0; depth < STENCIL_DEPTH; ++depth) {
     for (int height = 0; height < STENCIL_HEIGHT; ++height) {
@@ -2494,21 +2496,60 @@ gen_stencil_functions(const int curr_kernel)
     printf("switch (field) {");
     for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
     {
-      if (stencil_computed_on_demand(curr_kernel,original_field,stencil))
-      {
-        const int field = get_original_index(field_remappings,original_field);
-        printf("case %s: {", field_names[field]);
-        printf_on_demand_stencil(curr_kernel,field,stencil);
-        printf("}");
-      }
-      else if ((stencils_accessed[curr_kernel][original_field][stencil] & AC_STENCIL_CALL))
+      if (stencil_computed_on_demand(curr_kernel,original_field,stencil)) continue;
+      if ((stencils_accessed[curr_kernel][original_field][stencil] & AC_STENCIL_CALL))
       {
         const int field = get_original_index(field_remappings,original_field);
         printf("case %s: return f%s_s%s;", field_names[field], field_names[field], stencil_names[stencil]);
       }
     }
+    //TP: the on-demand fields share one body per (pointer type, dimensions) class instead of one per field,
+    //    otherwise the stencil functions grow linearly with the number of fields (e.g. per-species dust fields).
+    //    The largest class is served by the default branch, the others get their own case labels
+    int* on_demand_class = (int*)malloc(NUM_ALL_FIELDS*sizeof(int));
+    int* class_size      = (int*)calloc(NUM_ALL_FIELDS, sizeof(int));
+    int default_class    = -1;
+    for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+    {
+      on_demand_class[original_field] = -1;
+      if (!stencil_computed_on_demand(curr_kernel,original_field,stencil)) continue;
+      const int field = get_original_index(field_remappings,original_field);
+      on_demand_class[original_field] = original_field;
+      for (int other = 0; other < original_field; ++other)
+      {
+        if (on_demand_class[other] != other) continue;
+        const int other_field = get_original_index(field_remappings,other);
+        if (!strcmp(get_ptr_type(other_field), get_ptr_type(field)) && !strcmp(vtxbuf_dims_str[other_field], vtxbuf_dims_str[field]))
+        {
+          on_demand_class[original_field] = other;
+          break;
+        }
+      }
+      const int c = on_demand_class[original_field];
+      ++class_size[c];
+      if (default_class < 0 || class_size[c] > class_size[default_class]) default_class = c;
+    }
+    for (int c = 0; c < NUM_ALL_FIELDS; ++c)
+    {
+      if (c == default_class || !class_size[c] || on_demand_class[c] != c) continue;
+      for (int original_field = c; original_field < NUM_ALL_FIELDS; ++original_field)
+        if (on_demand_class[original_field] == c)
+          printf("case %s:", field_names[get_original_index(field_remappings,original_field)]);
+      printf("{");
+      printf_on_demand_stencil(curr_kernel,get_original_index(field_remappings,c),stencil);
+      printf("}");
+    }
+    if (default_class >= 0)
+    {
+      printf("default: {");
+      printf_on_demand_stencil(curr_kernel,get_original_index(field_remappings,default_class),stencil);
+      printf("}");
+    }
+    else
+      printf("default: return (AcReal)NAN;");
+    free(on_demand_class);
+    free(class_size);
 
-    printf("default: return (AcReal)NAN;");
     printf("}");
     printf("};");
   }
