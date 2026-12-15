@@ -157,6 +157,22 @@ create_assignment(const ASTNode* lhs, const ASTNode* assign_expr, const char* op
 	res->token               = STATEMENT;
 	return res;
 }
+//TP: as create_assignment but takes lhs and assign_expr into the assignment instead of copying them,
+//    for subtrees which are not used anymore where they are (e.g. a call which is hoisted out of an expression)
+static inline ASTNode*
+create_assignment_moving(ASTNode* lhs, ASTNode* assign_expr, const char* op)
+{
+	ASTNode* expression_list = astnode_create(NODE_UNKNOWN,assign_expr,NULL);
+	ASTNode* body            = astnode_create(NODE_UNKNOWN,create_assign_op(op),expression_list);
+	ASTNode* assignment      = astnode_create(NODE_ASSIGNMENT,lhs,body);
+	ASTNode* var_def         = astnode_create(NODE_UNKNOWN,assignment,NULL);
+	astnode_set_postfix(";",var_def);
+	ASTNode* basic_statement = astnode_create(NODE_UNKNOWN,var_def,NULL);
+	basic_statement->token   = BASIC_STATEMENT;
+	ASTNode* res             = astnode_create(NODE_UNKNOWN,basic_statement,NULL);
+	res->token               = STATEMENT;
+	return res;
+}
 static inline ASTNode* create_arr_initializer(const ASTNode* elems)
 {
 		ASTNode* arr_initializer = astnode_create(NODE_ARRAY_INITIALIZER,astnode_dup(elems,NULL),NULL);

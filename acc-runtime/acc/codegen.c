@@ -6986,7 +6986,8 @@ get_gen_kernels_dfunc_info(void)
 		const int i = topological_order.data[index];
 		const Symbol* dfunc_symbol = (i >= 0 && (size_t)i < num_dfunc_symbols) ? dfunc_symbols[i] : NULL;
 		if(!dfunc_symbol) continue;
-		if(str_vec_contains(dfunc_symbol->tqualifiers,INLINE_STR)) continue;
+		//TP: inline dfuncs are included as well: calls which are not inlined (e.g. in the conditions of if statements)
+		//    need the function. Unused ones are not emitted since they are not called after inlining
 		res.dfunc_index[res.n] = i;
 		res.call_index[res.n]  = str_vec_get_index(calling_info.names,dfunc_symbol->identifier);
 		++res.n;
@@ -8842,7 +8843,8 @@ void replace_return_nodes(ASTNode* node, const ASTNode* decl_node)
 {
 	TRAVERSE_PREAMBLE_PARAMS(replace_return_nodes,decl_node);
 	if(!is_return_node(node)) return;
-	replace_node(node,create_assignment(decl_node,node->rhs,EQ_STR));
+	//TP: the returned expression is moved into the assignment, not copied
+	replace_node(node,create_assignment_moving(astnode_dup(decl_node,NULL),node->rhs,EQ_STR));
 }
 bool
 should_be_reference(const ASTNode* node)
@@ -8854,6 +8856,40 @@ should_be_reference(const ASTNode* node)
 	return is_reference;
 }
 
+static void
+collect_buffer_nodes(ASTNode* node, const char* name, node_vec* dst)
+{
+	if(node->lhs) collect_buffer_nodes(node->lhs,name,dst);
+	if(node->rhs) collect_buffer_nodes(node->rhs,name,dst);
+	if(node->buffer && node->buffer == name) push_node(dst,node);
+}
+static void
+replace_variable_in_tspecs(ASTNode* node, const char* old, const char* new_str)
+{
+	if(node->lhs) replace_variable_in_tspecs(node->lhs,old,new_str);
+	if(node->rhs) replace_variable_in_tspecs(node->rhs,old,new_str);
+	if(node->type == NODE_TSPEC && node->lhs && node->lhs->buffer && strstr(node->lhs->buffer,old))
+	{
+		char* tmp = strdup(node->lhs->buffer);
+		replace_substring(tmp,old,new_str);
+		astnode_set_buffer(tmp,node->lhs);
+		free(tmp);
+	}
+}
+//TP: replace_variable_with for the parameters of inlined functions: the argument is not used anymore in the call,
+//    so it is moved to its last use and copied only for the others
+static void
+substitute_inline_parameter(ASTNode* body, const char* old, ASTNode* arg)
+{
+	//TP: the text is needed for parameter names in types, taken before the argument is moved
+	const char* arg_str = intern(combine_all_new(arg));
+	replace_variable_in_tspecs(body,old,arg_str);
+	node_vec uses = VEC_INITIALIZER;
+	collect_buffer_nodes(body,old,&uses);
+	for(size_t i = 0; i < uses.size; ++i)
+		replace_node((ASTNode*)uses.data[i], i+1 == uses.size ? arg : astnode_dup(arg,NULL));
+	free_node_vec(&uses);
+}
 void
 replace_variable_with(ASTNode* node,const char* old, const ASTNode* new, const char* new_str)
 {
@@ -9495,9 +9531,9 @@ inline_returning_function(const ASTNode* node, int counter)
 		if(!inlinable) fatal("Can not inline %s in %s: all returns have to be the last statement executed in the function, "
 		                     "and the result has to be assigned to a variable\n",func_name,combine_all_new(node));
 	}
-	ASTNode* new_dfunc = astnode_dup(dfunc,NULL);
-	ASTNode* dfunc_statements = new_dfunc->rhs->rhs->lhs;
-	ASTNode* body_compound    = new_dfunc->rhs->rhs;
+	//TP: only the body is copied, the head and parameters of the definition are not needed
+	ASTNode* body_compound    = astnode_dup(dfunc->rhs->rhs,NULL);
+	ASTNode* dfunc_statements = body_compound->lhs;
 
 	//TP: a function with several returns (e.g. in the branches of an if) is inlined by declaring the result before the body
 	//    and assigning it at the returns. Only if all returns are in tail position, otherwise the call is not inlined
@@ -9541,7 +9577,7 @@ inline_returning_function(const ASTNode* node, int counter)
 		//TP: the lhs of an assignment is a declaration node, without a type for an assignment to an existing variable
 		const ASTNode* target = create_declaration(id->buffer,NULL,NULL);
 		for(size_t i = 0; i < returns.size; ++i)
-			replace_node((ASTNode*)returns.data[i],create_assignment(target,returns.data[i]->rhs,EQ_STR));
+			replace_node((ASTNode*)returns.data[i],create_assignment_moving(astnode_dup(target,NULL),returns.data[i]->rhs,EQ_STR));
 	}
 	else
 		replace_return_nodes(dfunc_statements,decl_node);
@@ -9560,23 +9596,23 @@ inline_returning_function(const ASTNode* node, int counter)
 		}
 
 		params.data[i] = (ASTNode*)fold_struct_initializer_member(params.data[i]);
-		replace_variable_with(new_dfunc,identifier,params.data[i],combine_all_new(params.data[i]));
+		substitute_inline_parameter(body_compound,identifier,(ASTNode*)params.data[i]);
 	}
 	char* replacement = itoa(counter);
-	replace_substrings(new_dfunc,"REPLACE_WITH_INLINE_COUNTER",replacement);
+	replace_substrings(body_compound,"REPLACE_WITH_INLINE_COUNTER",replacement);
 	free(replacement);
 	free_node_vec(&params);
 	if(predeclaration)
 	{
 		//TP: put the declaration of the result before the first statement of the body
-		ASTNode* head = new_dfunc->rhs->rhs->lhs;
+		ASTNode* head = body_compound->lhs;
 		while(head->lhs && (head->lhs->type & NODE_STATEMENT_LIST_HEAD)) head = head->lhs;
 		ASTNode* first = head->lhs;
 		ASTNode* new_head = astnode_create(NODE_STATEMENT_LIST_HEAD,predeclaration,first);
 		head->lhs = new_head;
 		new_head->parent = head;
 	}
-	return new_dfunc->rhs->rhs->lhs;
+	return body_compound->lhs;
 }
 const ASTNode* get_return_node(const ASTNode* node)
 {
@@ -9596,9 +9632,10 @@ inline_non_returning_function(const ASTNode* node, int counter)
 	if(!dfunc) return NULL;
 	if(!dfunc->rhs->rhs->lhs) return NULL;
 	prune_inline_dfunc_definition((ASTNode*)dfunc);
-	ASTNode* new_dfunc = astnode_dup(dfunc,NULL);
-	if(get_return_node(new_dfunc->rhs))
+	if(get_return_node(dfunc->rhs))
 		fatal("Not capturing return value of inlined value not allowed\n");
+	//TP: only the body is copied
+	ASTNode* body_compound = astnode_dup(dfunc->rhs->rhs,NULL);
 	node_vec params = VEC_INITIALIZER;
 	if(func_node->rhs) params = get_nodes_in_list(func_node->rhs);
 	func_params_info params_info = get_function_params_info(dfunc,func_name);
@@ -9609,14 +9646,13 @@ inline_non_returning_function(const ASTNode* node, int counter)
 		{
 			identifier = sprintf_intern("%s___AC_INTERNAL_%s_REPLACE_WITH_INLINE_COUNTER",identifier,func_name);
 		}
-		replace_variable_with(new_dfunc,identifier,params.data[i],combine_all_new(params.data[i]));
+		substitute_inline_parameter(body_compound,identifier,(ASTNode*)params.data[i]);
 	}
+	free_node_vec(&params);
 	char* replacement = itoa(counter);
-	replace_substrings(new_dfunc,"REPLACE_WITH_INLINE_COUNTER",replacement);
-	const char* debug = combine_all_new(new_dfunc);
-	if(strstr(debug,"REPLACE_WITH_INLINE_COUNTER")) printf("WRONG!\n");
+	replace_substrings(body_compound,"REPLACE_WITH_INLINE_COUNTER",replacement);
 	free(replacement);
-	return new_dfunc->rhs->rhs->lhs;
+	return body_compound->lhs;
 }
 bool
 inline_dfuncs_recursive(ASTNode* node, int* counter)
@@ -9642,6 +9678,14 @@ inline_dfuncs_recursive(ASTNode* node, int* counter)
 	if(!func_node || !func_node->lhs) return res;
 	const char* func_name = get_node_by_token(IDENTIFIER,func_node)->buffer;
 	if(!func_name || !check_symbol(NODE_DFUNCTION_ID,func_name,0,INLINE_STR)) return res;
+	//TP: the result replaces the whole right-hand side, so the call has to be all of it (e.g. not x = f(a)-b, which is left as a call)
+	if(node->type & NODE_ASSIGNMENT)
+	{
+		const ASTNode* rhs = node->rhs ? node->rhs->rhs : NULL;
+		if(!rhs) return res;
+		const char* call_text = intern(combine_all_new(func_node));
+		if(intern(combine_all_new(rhs)) != call_text) return res;
+	}
 	ASTNode* res_node = node->type & NODE_ASSIGNMENT
 			    ? inline_returning_function(node,*counter)
 			    : inline_non_returning_function(node,*counter);
@@ -9649,11 +9693,12 @@ inline_dfuncs_recursive(ASTNode* node, int* counter)
 	(*counter)++;
 
 	{
-		//TP: the call text can span several lines (e.g. struct initializers) but has to stay inside the // comment
+		//TP: a block comment since format_source puts a newline after each { and ; also inside comments,
+		//    which breaks a // comment if the call contains a struct initializer. */ can not be in the comment
 		char* call = strdup(combine_all_new(func_node));
-		for(char* ch = call; *ch; ++ch) if(*ch == '\n' || *ch == '\r') *ch = ' ';
-		astnode_sprintf_prefix (res_node,"//start of inlined %s\n",call);
-		astnode_sprintf_postfix(res_node,"//endof inlined %s\n",call);
+		for(char* ch = call; *ch; ++ch) if(ch[0] == '*' && ch[1] == '/') ch[1] = ' ';
+		astnode_sprintf_prefix (res_node,"/*start of inlined %s*/\n",call);
+		astnode_sprintf_postfix(res_node,"/*endof inlined %s*/\n",call);
 		free(call);
 	}
 	replace_node(node,res_node);
@@ -9696,15 +9741,28 @@ turn_inline_function_calls_to_assignments_in_statement(ASTNode* node, ASTNode* b
 	if(!func_name || !check_symbol(NODE_DFUNCTION_ID,func_name,0,INLINE_STR)) return res;
 	const ASTNode* unary_op = get_parent_node_by_token(UNARY,node);
 	const bool in_unary_op = unary_op && unary_op->rhs;
-	if(!(in_unary_op || get_parent_node(NODE_FUNCTION_CALL,node) || get_parent_node_by_token(BINARY,node) || get_parent_node_by_token(CAST,node))) return res;
+	//TP: every call which is not the whole right-hand side of its assignment is hoisted, since inlining replaces
+	//    the whole right-hand side by the result. Binary expressions are NODE_BINARY_EXPRESSION nodes, no node has the BINARY token
+	bool whole_rhs = false;
+	{
+		const ASTNode* assignment = get_parent_node(NODE_ASSIGNMENT,node);
+		const ASTNode* rhs = assignment && assignment->rhs ? assignment->rhs->rhs : NULL;
+		if(rhs)
+		{
+			const char* call_text = intern(combine_all_new(node));
+			whole_rhs = intern(combine_all_new(rhs)) == call_text;
+		}
+	}
+	if(whole_rhs && !(in_unary_op || get_parent_node(NODE_FUNCTION_CALL,node) || get_parent_node(NODE_BINARY_EXPRESSION,node) || get_parent_node_by_token(CAST,node))) return res;
 	char* inline_var_name;
 	my_asprintf(&inline_var_name,"inlined_var_return_value_%d",*counter);
 	const char* type = get_expr_type(node) ? sprintf_intern("%s%s",
 			get_expr_type(node), should_be_reference(node) ? "&" : "")
 		: NULL;
 	ASTNode* decl  = create_declaration(inline_var_name,type,CONST_STR);
-	ASTNode* node_res = create_assignment(decl,node,"=");
+	//TP: the call is moved into the assignment, not copied
 	replace_node(node,create_primary_expression(inline_var_name));
+	ASTNode* node_res = create_assignment_moving(decl,node,"=");
 	ASTNode* head = (ASTNode*)get_parent_node_inclusive(NODE_STATEMENT_LIST_HEAD,base_statement);
 	//if(!head) fatal("NO HEAD!: %s\n",combine_all_new(node));
 	push_to_statement_list(head,node_res);
@@ -9722,10 +9780,11 @@ turn_inline_function_calls_to_assignments(ASTNode* node, int* counter)
 		res |= turn_inline_function_calls_to_assignments(node->rhs,counter);
 
 	if(node->token != STATEMENT)
-		return false;
+		return res;
 	//ASTNode* head = (ASTNode*)get_parent_node_inclusive(NODE_STATEMENT_LIST_HEAD,node);
 	//if(!head) fatal("NO HEAD!: %s\n",combine_all_new(node));
-	if(node->lhs->token != BASIC_STATEMENT) return res;
+	//TP: statements can be empty after the elimination of conditionals before inlining
+	if(!node->lhs || node->lhs->token != BASIC_STATEMENT) return res;
 	res |= turn_inline_function_calls_to_assignments_in_statement(node,node,counter);
 	return res;
 }
@@ -13461,6 +13520,19 @@ get_dfunc_strs(const ASTNode* root, const traverse_base_params params)
 		fprintf(dfunc_fps[i],"%s","");
   	fflush(dfunc_fps[i]);
 	fclose(dfunc_fps[i]);
+	//TP: the inline qualifier is printed in place of the auto of the lambda (glued to the name)
+	const char* s = dfunc_strs[i];
+	while(isspace((unsigned char)*s)) ++s;
+	if(dfunc_heads[i] && has_qualifier(dfunc_heads[i],INLINE_STR) && !strncmp(s,"inline",6))
+	{
+		s += 6;
+		while(*s == ' ') ++s;
+		char* fixed = NULL;
+		const bool has_auto = !strncmp(s,"auto",4) && !(isalnum((unsigned char)s[4]) || s[4] == '_');
+		my_asprintf(&fixed,"%s%s",has_auto ? "" : "auto ",s);
+		free(dfunc_strs[i]);
+		dfunc_strs[i] = fixed;
+	}
   }
   return dfunc_strs;
 }

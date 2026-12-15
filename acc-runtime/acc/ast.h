@@ -993,7 +993,8 @@ replace_node(ASTNode* original, ASTNode* replacement)
 			fprintf(stderr,"Tried to replace with a NULL node!");
 			exit(EXIT_FAILURE);
 		}
-		if(original->parent->lhs && original->parent->lhs->id == original->id)
+		//TP: compared by pointer: copies keep the id of the original, so siblings can have the same id
+		if(original->parent->lhs == original)
 			original->parent->lhs = replacement;
 		else
 			original->parent->rhs = replacement;
