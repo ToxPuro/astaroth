@@ -14071,8 +14071,6 @@ empty_non_optimized_kernels(ASTNode* node, const param_combinations combinations
 	string_vec combination_params = user_kernel_combinatorial_params[kernel_index];
 	if(combination_params.size == 0) return;
 	if(combinations.nums[kernel_index] == 0) return;
-	ASTNode* new_node = astnode_dup(node,NULL);
-	make_ids_unique(new_node);
 	const char* func_name = get_node_by_token(IDENTIFIER,node->lhs)->buffer;
 	if(strstr(func_name,"___optimized")) return;
 	ASTNode* func_body = node->rhs;
