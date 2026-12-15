@@ -9357,6 +9357,24 @@ constant_if_condition(const ASTNode* statement)
 	if(!if_root) return NULL;
 	return if_root->parent->lhs;
 }
+static bool
+has_return_of_statement(const ASTNode* node, const ASTNode* statement)
+{
+	if(is_return_node(node))
+	{
+		const ASTNode* s = node;
+		while(s && s->token != STATEMENT) s = s->parent;
+		if(s == statement) return true;
+	}
+	return (node->lhs && has_return_of_statement(node->lhs,statement)) || (node->rhs && has_return_of_statement(node->rhs,statement));
+}
+//TP: true if the statement itself is a return (not one nested in an if of the statement)
+static bool
+statement_returns(const ASTNode* statement)
+{
+	const ASTNode* s = unwrap_statement(statement);
+	return s && has_return_of_statement(s,s);
+}
 static void
 splice_constant_if_shells(ASTNode* node, const ASTNode* function)
 {
@@ -9390,6 +9408,13 @@ splice_constant_if_shells(ASTNode* node, const ASTNode* function)
 		}
 		push_node(&res,statements.data[i]);
 	}
+	//TP: a spliced block can end in a return, after which the rest of the list is never executed (e.g. the default return after
+	//    if(spherical){... return} once that if is known to be taken). Dropped since inlining needs the returns to be last
+	if(changed)
+	{
+		for(size_t i = 0; i+1 < res.size; ++i)
+			if(statement_returns(res.data[i])) { res.size = i+1; break; }
+	}
 	if(changed)
 	{
 		ASTNode* head = res.size ? build_statement_list(res,0,res.size) : NULL;
@@ -9399,18 +9424,70 @@ splice_constant_if_shells(ASTNode* node, const ASTNode* function)
 	free_node_vec(&res);
 	free_node_vec(&statements);
 }
+//TP: the definitions of the inline functions in the tree being inlined. get_dfunc can not be used since in generate it gives
+//    the definitions of the tree given to preprocess, and the inliner modifies the definitions (pruning, moving early returns):
+//    that would put nodes of the arena of the pass into the tree that outlives the pass
+static struct hashmap_s inline_dfunc_map;
+static bool             inline_dfunc_map_created = false;
+static node_vec         inline_pruned_dfuncs = VEC_INITIALIZER;
+static void
+populate_inline_dfunc_map(const ASTNode* node)
+{
+	if(node->type & NODE_DFUNCTION)
+	{
+		const ASTNode* id = get_node(NODE_DFUNCTION_ID,node);
+		if(id && id->buffer) hashmap_put(&inline_dfunc_map,id->buffer,strlen(id->buffer),(void*)node);
+		return;
+	}
+	if(node->lhs) populate_inline_dfunc_map(node->lhs);
+	if(node->rhs) populate_inline_dfunc_map(node->rhs);
+}
+static void
+reset_inline_dfunc_map(const ASTNode* root)
+{
+	if(inline_dfunc_map_created) hashmap_destroy(&inline_dfunc_map);
+	hashmap_create(2000,&inline_dfunc_map);
+	inline_dfunc_map_created = true;
+	populate_inline_dfunc_map(root);
+}
+static const ASTNode*
+get_inline_dfunc(const char* name)
+{
+	return inline_dfunc_map_created ? (const ASTNode*)hashmap_get(&inline_dfunc_map,name,strlen(name)) : NULL;
+}
 static void
 prune_inline_dfunc_definition(ASTNode* dfunc)
 {
-	//TP: once per definition
-	static node_vec done = VEC_INITIALIZER;
-	for(size_t i = 0; i < done.size; ++i) if(done.data[i] == dfunc) return;
-	push_node(&done,dfunc);
+	//TP: once per definition: inline_pruned_dfuncs is reset for each pass since the definitions are those of the tree of the pass
+	for(size_t i = 0; i < inline_pruned_dfuncs.size; ++i) if(inline_pruned_dfuncs.data[i] == dfunc) return;
+	push_node(&inline_pruned_dfuncs,dfunc);
 	if(dfunc->rhs && dfunc->rhs->rhs)
 	{
 		prune_constant_conditionals(dfunc->rhs->rhs);
 		splice_constant_if_shells(dfunc->rhs->rhs,dfunc);
 	}
+}
+static void
+prune_inline_dfunc_definitions_recursive(ASTNode* node)
+{
+	if(node->type & NODE_DFUNCTION)
+	{
+		const ASTNode* id = node->lhs ? get_node_by_token(IDENTIFIER,node->lhs) : NULL;
+		if(id && id->buffer && check_symbol(NODE_DFUNCTION_ID,id->buffer,0,INLINE_STR)) prune_inline_dfunc_definition(node);
+		return;
+	}
+	if(node->lhs) prune_inline_dfunc_definitions_recursive(node->lhs);
+	if(node->rhs) prune_inline_dfunc_definitions_recursive(node->rhs);
+}
+//TP: done at the same point in both passes, before the elimination of conditionals of the final pass:
+//    the pruned conditionals are not in the analysis kernels so they are not in the executed nodes,
+//    and the elimination would take them as never executed
+static void
+prune_inline_dfunc_definitions(ASTNode* root)
+{
+	free_node_vec(&inline_pruned_dfuncs);
+	preloaded_replacement_root = root;
+	prune_inline_dfunc_definitions_recursive(root);
 }
 static void
 move_early_return_tails_to_else(ASTNode* node)
@@ -9467,13 +9544,16 @@ inline_return_in_tail_position(const ASTNode* ret, const ASTNode* body_compound)
 		const ASTNode* scope = head->parent;
 		if(scope == body_compound) return true;
 		bool through_selection = false;
+		//TP: the elimination of conditionals splices the body of a taken branch as a statement list wrapped in a statement
+		bool only_wrappers = true;
 		const ASTNode* n = scope;
 		while(n && n->token != STATEMENT)
 		{
 			if(n->token == SELECTION_STATEMENT) through_selection = true;
+			if(n->rhs || (n->type & NODE_BEGIN_SCOPE)) only_wrappers = false;
 			n = n->parent;
 		}
-		if(!through_selection) return false;
+		if(!through_selection && !only_wrappers) return false;
 		s = n;
 	}
 	return false;
@@ -9512,7 +9592,7 @@ inline_returning_function(const ASTNode* node, int counter)
 	if(!func_name || !check_symbol(NODE_DFUNCTION_ID,func_name,0,INLINE_STR)) return NULL;
 
 
-	const ASTNode* dfunc = get_dfunc(func_name);
+	const ASTNode* dfunc = get_inline_dfunc(func_name);
 	if(!dfunc) return NULL;
 	if(!dfunc->rhs->rhs->lhs) return NULL;
 	//TP: check on the original if the function can be inlined before making a copy of it
@@ -9628,7 +9708,7 @@ inline_non_returning_function(const ASTNode* node, int counter)
 	ASTNode* func_node = (ASTNode*) get_node(NODE_FUNCTION_CALL,node);
 	if(!func_node || !func_node->lhs) return NULL;
 	const char* func_name = get_node_by_token(IDENTIFIER,func_node->lhs)->buffer;
-	const ASTNode* dfunc = get_dfunc(func_name);
+	const ASTNode* dfunc = get_inline_dfunc(func_name);
 	if(!dfunc) return NULL;
 	if(!dfunc->rhs->rhs->lhs) return NULL;
 	prune_inline_dfunc_definition((ASTNode*)dfunc);
@@ -9654,9 +9734,26 @@ inline_non_returning_function(const ASTNode* node, int counter)
 	free(replacement);
 	return body_compound->lhs;
 }
+//TP: the subtrees made by the inlining of the current round, which are the only places where the next round can find calls to inline
+static node_vec* inline_new_subtrees = NULL;
+//TP: in the analysis pass only the calls that have to be inlined are inlined, the rest are called as lambdas:
+//    the stencil accesses and executed conditionals are recorded when the analysis kernels are run, and the inlined copies
+//    keep the node ids of the definitions, so the result is the same, but the analysis kernels are much smaller and faster to compile
+static bool      inline_only_required = false;
+static bool
+inline_call_wanted(ASTNode* call)
+{
+	if(!inline_only_required) return true;
+	//TP: functions returning arrays can not be called as lambdas. If the type is not known inline to be safe
+	const char* type = get_expr_type(call);
+	return !type || strstr(type,"*") || strstr(type,"AcArray");
+}
+//TP: for the inlining of what is outside of functions after the functions were inlined
+static bool      inline_skip_functions = false;
 bool
 inline_dfuncs_recursive(ASTNode* node, int* counter)
 {
+	if(inline_skip_functions && (node->type & (NODE_KFUNCTION | NODE_DFUNCTION))) return false;
 
 	bool res = false;
 	if(node->type == NODE_BOUNDCONDS_DEF) return res;
@@ -9678,6 +9775,7 @@ inline_dfuncs_recursive(ASTNode* node, int* counter)
 	if(!func_node || !func_node->lhs) return res;
 	const char* func_name = get_node_by_token(IDENTIFIER,func_node)->buffer;
 	if(!func_name || !check_symbol(NODE_DFUNCTION_ID,func_name,0,INLINE_STR)) return res;
+	if(!inline_call_wanted(func_node)) return res;
 	//TP: the result replaces the whole right-hand side, so the call has to be all of it (e.g. not x = f(a)-b, which is left as a call)
 	if(node->type & NODE_ASSIGNMENT)
 	{
@@ -9702,6 +9800,7 @@ inline_dfuncs_recursive(ASTNode* node, int* counter)
 		free(call);
 	}
 	replace_node(node,res_node);
+	if(inline_new_subtrees) push_node(inline_new_subtrees,res_node);
 
 	return true;
 }
@@ -9739,6 +9838,7 @@ turn_inline_function_calls_to_assignments_in_statement(ASTNode* node, ASTNode* b
 	if(node->parent->token == NON_RETURNING_FUNC_CALL) return res;
 	const char* func_name = get_node_by_token(IDENTIFIER,node->lhs)->buffer;
 	if(!func_name || !check_symbol(NODE_DFUNCTION_ID,func_name,0,INLINE_STR)) return res;
+	if(!inline_call_wanted(node)) return res;
 	const ASTNode* unary_op = get_parent_node_by_token(UNARY,node);
 	const bool in_unary_op = unary_op && unary_op->rhs;
 	//TP: every call which is not the whole right-hand side of its assignment is hoisted, since inlining replaces
@@ -9774,6 +9874,14 @@ bool
 turn_inline_function_calls_to_assignments(ASTNode* node, int* counter)
 {
 	bool res = false;
+	if(inline_skip_functions && (node->type & (NODE_KFUNCTION | NODE_DFUNCTION))) return res;
+	//TP: same as in inline_dfuncs_recursive: the definitions of inline functions are left as they are since they are copied to the call sites,
+	//    where the calls in the copies are hoisted with names unique to the copy
+	if(node->type & NODE_DFUNCTION)
+	{
+		const ASTNode* id = node->lhs ? get_node_by_token(IDENTIFIER,node->lhs) : NULL;
+		if(id && id->buffer && check_symbol(NODE_DFUNCTION_ID,id->buffer,0,INLINE_STR)) return res;
+	}
 	if(node->lhs)
 		res |= turn_inline_function_calls_to_assignments(node->lhs,counter);
 	if(node->rhs)
@@ -9801,21 +9909,55 @@ normalize_inline_dfunc_returns(ASTNode* node)
 	if(node->lhs) normalize_inline_dfunc_returns(node->lhs);
 	if(node->rhs) normalize_inline_dfunc_returns(node->rhs);
 }
+//TP: inlines function by function with counters starting from zero for each function: the names only have to be unique in a function,
+//    and this way the ___optimized_N variants of a kernel that are the same after the elimination of conditionals are also textually the same,
+//    which dedup_optimized_kernels needs. Also each round only traverses the functions that still have calls to inline.
+static void
+inline_dfuncs_per_function(ASTNode* node)
+{
+	if(node->type & (NODE_KFUNCTION | NODE_DFUNCTION))
+	{
+		//TP: the hoisting handles all calls of a statement in one go, so after a round the only calls left to hoist and inline
+		//    are in the copies inlined in that round: the next round only traverses those
+		int var_counter = 0;
+		int counter = 0;
+		node_vec work = VEC_INITIALIZER;
+		push_node(&work,node);
+		while(work.size)
+		{
+			node_vec next = VEC_INITIALIZER;
+			for(size_t i = 0; i < work.size; ++i) turn_inline_function_calls_to_assignments((ASTNode*)work.data[i],&var_counter);
+			inline_new_subtrees = &next;
+			for(size_t i = 0; i < work.size; ++i) inline_dfuncs_recursive((ASTNode*)work.data[i],&counter);
+			inline_new_subtrees = NULL;
+			free_node_vec(&work);
+			work = next;
+		}
+		return;
+	}
+	if(node->lhs) inline_dfuncs_per_function(node->lhs);
+	if(node->rhs) inline_dfuncs_per_function(node->rhs);
+}
 void
 inline_dfuncs(ASTNode* node)
 {
   traverse(node,NODE_NO_OUT,NULL);
   //TP: the constant evaluation of the pruning of inline functions looks up the values of constants from the tree
   preloaded_replacement_root = node;
+  reset_inline_dfunc_map(node);
   normalize_inline_dfunc_returns(node);
+  inline_dfuncs_per_function(node);
+  //TP: anything outside of functions, with counters that do not clash with the ones used in the functions
+  inline_skip_functions = true;
   bool inlined_something = true;
-  int var_counter = 0;
-  int counter = 0;
+  int var_counter = 1 << 24;
+  int counter = 1 << 24;
   while(inlined_something)
   {
   	inlined_something  = turn_inline_function_calls_to_assignments(node,&var_counter);
   	inlined_something |= inline_dfuncs_recursive(node, &counter);
   }
+  inline_skip_functions = false;
 
 }
 void
@@ -14140,6 +14282,10 @@ generate(const ASTNode* root_in, FILE* stream, const bool gen_mem_accesses, cons
   //    Gives the same result: the inlined copies keep the node ids of the function definitions,
   //    so the executed information and thus the decision is the same for the definition and all its copies.
   //    Conditionals that become known only after inlining (e.g. on parameters) are eliminated by the second round.
+  //TP: the combinations of the input params are counted before the elimination: it can remove the only use of a param in a kernel,
+  //    which would give fewer combinations than the ___optimized_N kernels were generated with
+  combinatorial_params_info info = get_combinatorial_params_info(root);
+  prune_inline_dfunc_definitions(root);
   if(eliminate_conditionals_before_array_check)
   {
 	gen_constexpr_info(root,gen_mem_accesses);
@@ -14147,7 +14293,9 @@ generate(const ASTNode* root_in, FILE* stream, const bool gen_mem_accesses, cons
 		gen_constexpr_info(root,gen_mem_accesses);
   }
   cache_func_calls(root);
+  inline_only_required = gen_mem_accesses;
   inline_dfuncs(root);
+  inline_only_required = false;
   if(gen_mem_accesses) add_tracing_to_conditionals(root);
   gen_type_info(root);
 
@@ -14171,7 +14319,6 @@ generate(const ASTNode* root_in, FILE* stream, const bool gen_mem_accesses, cons
   }
 
   if(!gen_mem_accesses) gen_user_taskgraphs(root);
-  combinatorial_params_info info = get_combinatorial_params_info(root);
   gen_kernel_input_params(root,info.params.vals,info.kernels_with_input_params,info.kernel_combinatorial_params,gen_mem_accesses);
   //replace_boolean_dconsts_in_optimized(root,info.params.vals,info.kernels_with_input_params,info.kernel_combinatorial_params);
   //
