@@ -322,11 +322,23 @@ static size_t num_profiles = 0;
 static size_t num_kernels  = 0;
 static size_t num_dfuncs   = 0;
 
+//TP: sorted and without duplicates (see get_executed_nodes), so it can be searched with is_executed_id
 static int_vec executed_nodes = VEC_INITIALIZER;
+static int
+compare_ints(const void* a, const void* b)
+{
+	const int x = *(const int*)a, y = *(const int*)b;
+	return (x > y) - (x < y);
+}
+static bool
+is_executed_id(const int id)
+{
+	return executed_nodes.size && bsearch(&id,executed_nodes.data,executed_nodes.size,sizeof(int),compare_ints) != NULL;
+}
 bool
 is_called(const ASTNode* node)
 {
-	return int_vec_contains(executed_nodes,node->id);
+	return is_executed_id(node->id);
 }
 
 
@@ -10288,6 +10300,8 @@ typedef struct
 	bool in_array_access;
 	ASTNode* func_base;
 } gen_constexpr_params;
+//TP: counts the functions found to return constexpr values: the only way the constexpr info of one function affects others
+static size_t num_constexpr_dfunc_events = 0;
 
 bool
 gen_constexpr_in_func(ASTNode* node, const bool gen_mem_accesses, const struct hashmap_s* assignments, gen_constexpr_params params, string_vec* vars_to_constexpr)
@@ -10394,6 +10408,7 @@ gen_constexpr_in_func(ASTNode* node, const bool gen_mem_accesses, const struct h
 			if(func_sym)
 			{
 				push(&func_sym->tqualifiers,CONSTEXPR_STR);
+				++num_constexpr_dfunc_events;
 				node->is_constexpr = true;
 				res |= node->is_constexpr;
 			}
@@ -10428,20 +10443,30 @@ gen_constexpr_info(ASTNode* root, const bool gen_mem_accesses)
   		hashmap_create(initial_size, &assignments[i]);
 		count_num_of_assignments(funcs.data[i],&assignments[i]);
 	}
+	//TP: a function has to be processed again only if it changed in the previous round, or if some function was found to return
+	//    a constexpr value (which can make calls to it constexpr in any function): gives the same fixpoint as processing all every round
+	bool* changed = malloc(sizeof(bool)*(funcs.size+1));
+	for(size_t i = 0; i < funcs.size; ++i) changed[i] = true;
 	bool has_changed = true;
+	bool global_change = true;
 	while(has_changed) 
 	{
 		has_changed = false;
+		const size_t events_before = num_constexpr_dfunc_events;
 		for(size_t i = 0; i < funcs.size; ++i)
 		{
+			if(!changed[i] && !global_change) continue;
 			ASTNode* func = (ASTNode*)funcs.data[i];
 			string_vec tmp = VEC_INITIALIZER;
-			has_changed |= gen_constexpr_in_func(func,gen_mem_accesses,&assignments[i],(gen_constexpr_params){false,NULL},&tmp);
+			changed[i] = gen_constexpr_in_func(func,gen_mem_accesses,&assignments[i],(gen_constexpr_params){false,NULL},&tmp);
+			has_changed |= changed[i];
 			//TP: nothing to do if no new constexpr variables, skips walking the whole function
 			if(tmp.size) set_identifiers_constexpr(func,tmp);
 			free_str_vec(&tmp);
 		}
+		global_change = num_constexpr_dfunc_events != events_before;
 	}
+	free(changed);
 	for(size_t i = 0; i < funcs.size; ++i)
   		hashmap_destroy(&assignments[i]);
 	free(assignments);
@@ -13222,7 +13247,7 @@ eliminate_conditionals_base(ASTNode* node, const bool gen_mem_accesses, int if_c
 		const bool is_known = node->is_constexpr || head_always_taken;
 		if(is_known)
 		{
-			const bool is_executed = int_vec_contains(executed_nodes,node->id);
+			const bool is_executed = is_executed_id(node->id);
 			const bool is_elif = get_node_by_token(ELIF,node->parent->lhs)  != NULL;
 			const ASTNode* selection_statement = get_parent_node_by_token(SELECTION_STATEMENT,node);
 			if(is_executed || head_always_taken)
@@ -14270,6 +14295,17 @@ generate(const ASTNode* root_in, FILE* stream, const bool gen_mem_accesses, cons
   //Same condition as for generate_minimized_code below
   eliminate_conditionals_before_array_check = !runtime_compilation && !gen_mem_accesses && executed_nodes.size > 0 &&
                                               OPTIMIZE_MEM_ACCESSES && ELIMINATE_CONDITIONALS;
+  //TP: the combinations of the input params are counted before the elimination: it can remove the only use of a param in a kernel,
+  //    which would give fewer combinations than the ___optimized_N kernels were generated with
+  combinatorial_params_info info = get_combinatorial_params_info(root);
+  prune_inline_dfunc_definitions(root);
+  if(eliminate_conditionals_before_array_check)
+  {
+	gen_constexpr_info(root,gen_mem_accesses);
+	while(eliminate_conditionals(root,gen_mem_accesses))
+		gen_constexpr_info(root,gen_mem_accesses);
+  }
+  //TP: after the elimination, so that the copy gen_unconditional_gmem_accesses minimizes starts from the eliminated tree
   gen_array_infos(root,gen_mem_accesses);
 
   // Stencils
@@ -14282,16 +14318,6 @@ generate(const ASTNode* root_in, FILE* stream, const bool gen_mem_accesses, cons
   //    Gives the same result: the inlined copies keep the node ids of the function definitions,
   //    so the executed information and thus the decision is the same for the definition and all its copies.
   //    Conditionals that become known only after inlining (e.g. on parameters) are eliminated by the second round.
-  //TP: the combinations of the input params are counted before the elimination: it can remove the only use of a param in a kernel,
-  //    which would give fewer combinations than the ___optimized_N kernels were generated with
-  combinatorial_params_info info = get_combinatorial_params_info(root);
-  prune_inline_dfunc_definitions(root);
-  if(eliminate_conditionals_before_array_check)
-  {
-	gen_constexpr_info(root,gen_mem_accesses);
-	while(eliminate_conditionals(root,gen_mem_accesses))
-		gen_constexpr_info(root,gen_mem_accesses);
-  }
   cache_func_calls(root);
   inline_only_required = gen_mem_accesses;
   inline_dfuncs(root);
@@ -14685,6 +14711,15 @@ get_executed_nodes(const int round)
   	}
 	if(!reading_successful) fatal("Was not able to read executed nodes!\n");
   	fclose(fp);
+	//TP: the nodes are pushed each time they are executed, so there are many duplicates
+	if(executed_nodes.size)
+	{
+		qsort(executed_nodes.data,executed_nodes.size,sizeof(int),compare_ints);
+		size_t n = 1;
+		for(size_t i = 1; i < executed_nodes.size; ++i)
+			if(executed_nodes.data[i] != executed_nodes.data[n-1]) executed_nodes.data[n++] = executed_nodes.data[i];
+		executed_nodes.size = n;
+	}
 }
 void
 generate_mem_accesses(void)
