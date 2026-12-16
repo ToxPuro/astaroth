@@ -1962,6 +1962,13 @@ print_reduce_func(const char* datatype, const char* define_name, const char* enu
 	}
 	else
 	{
+		if(!AC_CPU_BUILD && !BUFFERED_REDUCTIONS)
+		{
+			gen_warp_id();
+			gen_lane_id();
+			gen_warp_out_index();
+    			printf("[[maybe_unused]] const size_t warp_leader_id  = %s(AC_INTERNAL_active_threads)-1;",ffs_string);
+		}
 		if(!AC_CPU_BUILD) print_reduce_ops(op, define_name);
 		print_output_reduce_res(define_name,op,curr_kernel);
 	}
@@ -1980,14 +1987,10 @@ gen_kernel_reduce_funcs(const int curr_kernel)
 {
   if(kernel_calls_reduce[curr_kernel] )
   {
-    if(!kernel_has_block_loops(curr_kernel) && !AC_CPU_BUILD)
+    //TP: without buffered reductions the indices are needed only by the reduce funcs, so they are computed in them (print_reduce_func):
+    //    computed here, at the start of the kernel, they would be live through the whole kernel, increasing register pressure
+    if(!kernel_has_block_loops(curr_kernel) && !AC_CPU_BUILD && BUFFERED_REDUCTIONS)
     {
-	if(!BUFFERED_REDUCTIONS)
-	{
-		gen_warp_id();
-		gen_lane_id();
-		gen_warp_out_index();
-	}
     	printf("%s warp_leader_id  = %s(AC_INTERNAL_active_threads)-1;",false ? "" : "[[maybe_unused]] const size_t" ,ffs_string);
     }
     printf_reduce_funcs("AcReal","real","AcReal",curr_kernel,real_output_names,reduced_reals[curr_kernel],NUM_REAL_OUTPUTS);
