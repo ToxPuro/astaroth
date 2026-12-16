@@ -7594,10 +7594,11 @@ remove_unreferenced_stencil_lambdas(char* sdefinitions, const char* body)
 	while(changed)
 	{
 		changed = false;
-		for(size_t i = 0; i < num_symbols[0]; ++i)
+		//TP: each stencil has also a version for profiles (stencilgen emits a stub returning NAN if it is not called on profiles)
+		for(size_t i = 0; i < 2*num_symbols[0]; ++i)
 		{
-			if(symbol_table[i].tspecifier != STENCIL_STR) continue;
-			const char* name = symbol_table[i].identifier;
+			if(symbol_table[i/2].tspecifier != STENCIL_STR) continue;
+			const char* name = (i % 2) ? sprintf_intern("%s_profile",symbol_table[i/2].identifier) : symbol_table[i/2].identifier;
 			char* start = strstr(sdefinitions,sprintf_intern("const auto %s __attribute__((unused)) = [&](",name));
 			if(!start) continue;
 			char* open = strchr(start,'{');
