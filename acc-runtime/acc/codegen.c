@@ -7621,6 +7621,136 @@ remove_unreferenced_stencil_lambdas(char* sdefinitions, const char* body)
 	return res;
 }
 
+//TP: removes the cases of the switch of a stencil lambda that return preloaded values of fields the remaining calls of the stencil
+//    in the kernel can not be called with, e.g. derxy_stencil(F_UX) was replaced with fF_UX_sderxy_stencil so case F_UX is dead
+//    if the only remaining call is derxy_stencil(Field(AC_iuud__mod__cdata[k-1]+...)) in a loop whose fields are the dust velocities.
+//    The fields of a call are known if the argument is known at compile time, or for all values of the enclosing loop variable
+//    (as in canonical_field_key). Conservative: nothing is removed if some use of the stencil is not such a call
+static int
+count_identifier_occurrences(const char* text, const char* name, const char* skip_begin, const char* skip_end)
+{
+	int res = 0;
+	const size_t len = strlen(name);
+	for(const char* p = strstr(text,name); p; p = strstr(p+1,name))
+	{
+		if(skip_begin && p >= skip_begin && p < skip_end) continue;
+		if(p > text && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) continue;
+		if(isalnum((unsigned char)p[len]) || p[len] == '_') continue;
+		++res;
+	}
+	return res;
+}
+static bool
+add_possible_stencil_call_fields(const ASTNode* arg, bool* fields, const size_t n_fields)
+{
+	//TP: combine_all_new returns a static buffer that the evaluation overwrites
+	const char* str = intern(combine_all_new(arg));
+	bool* tmp = calloc(n_fields+1,sizeof(bool));
+	bool res = false;
+	const ac_field_eval_env no_env = {NULL,0};
+	ac_field_eval_value val = eval_field_expr_str(str,no_env,0);
+	if(val.kind == 2 || val.kind == 3)
+	{
+		res = true;
+		for(int c = 0; c < (val.kind == 2 ? 1 : 3); ++c)
+		{
+			if(val.v[c] < 0 || (size_t)val.v[c] >= n_fields) res = false;
+			else tmp[val.v[c]] = true;
+		}
+	}
+	else
+	{
+		string_vec ids = VEC_INITIALIZER;
+		collect_stencil_cse_identifiers(arg,&ids);
+		for(size_t i = 0; i < ids.size && !res; ++i)
+		{
+			int start = 0, end = 0;
+			if(!get_enclosing_loop_range(arg,ids.data[i],&start,&end)) continue;
+			if(end - start <= 0 || end - start > 4096) continue;
+			memset(tmp,0,sizeof(bool)*n_fields);
+			bool ok = true;
+			for(int k = start; k < end && ok; ++k)
+			{
+				const ac_field_eval_env env = {ids.data[i],k};
+				val = eval_field_expr_str(str,env,0);
+				if(val.kind != 2 && val.kind != 3) { ok = false; break; }
+				for(int c = 0; c < (val.kind == 2 ? 1 : 3); ++c)
+				{
+					if(val.v[c] < 0 || (size_t)val.v[c] >= n_fields) ok = false;
+					else tmp[val.v[c]] = true;
+				}
+			}
+			res = ok;
+		}
+		free_str_vec(&ids);
+	}
+	if(res) for(size_t i = 0; i < n_fields; ++i) fields[i] |= tmp[i];
+	free(tmp);
+	return res;
+}
+static bool
+collect_stencil_call_fields(const ASTNode* node, const char* name, bool* fields, const size_t n_fields, int* n_calls)
+{
+	bool res = true;
+	if(node->lhs) res &= collect_stencil_call_fields(node->lhs,name,fields,n_fields,n_calls);
+	if(node->rhs) res &= collect_stencil_call_fields(node->rhs,name,fields,n_fields,n_calls);
+	if(!(node->type & NODE_FUNCTION_CALL) || !node->lhs || !node->rhs) return res;
+	const ASTNode* id = get_node_by_token(IDENTIFIER,node->lhs);
+	if(!id || !id->buffer || strcmp(id->buffer,name)) return res;
+	++(*n_calls);
+	node_vec args = get_nodes_in_list(node->rhs);
+	if(args.size != 1) res = false;
+	else res &= add_possible_stencil_call_fields(args.data[0],fields,n_fields);
+	free_node_vec(&args);
+	return res;
+}
+static int
+prune_unreachable_stencil_cases(char* sdefinitions, const ASTNode* kernel_body, const char* kernel_text, const char* dfuncs_text)
+{
+	int res = 0;
+	const string_vec field_names = get_field_enum_names();
+	for(size_t i = 0; i < num_symbols[0]; ++i)
+	{
+		if(symbol_table[i].tspecifier != STENCIL_STR) continue;
+		const char* name = symbol_table[i].identifier;
+		char* start = strstr(sdefinitions,sprintf_intern("const auto %s __attribute__((unused)) = [&](",name));
+		if(!start) continue;
+		char* open = strchr(start,'{');
+		if(!open) continue;
+		int level = 0;
+		char* end = open;
+		for(; *end; ++end)
+		{
+			if(*end == '{') ++level;
+			if(*end == '}' && --level == 0) break;
+		}
+		if(!*end) continue;
+		//TP: the lambda itself contains the name once
+		if(count_identifier_occurrences(dfuncs_text,name,NULL,NULL) || count_identifier_occurrences(sdefinitions,name,start,end)) continue;
+		bool* fields = calloc(field_names.size+1,sizeof(bool));
+		int n_calls = 0;
+		const bool known = kernel_body && collect_stencil_call_fields(kernel_body,name,fields,field_names.size,&n_calls);
+		if(known && n_calls == count_identifier_occurrences(kernel_text,name,NULL,NULL))
+		{
+			for(size_t f = 0; f < field_names.size; ++f)
+			{
+				if(fields[f]) continue;
+				const char* field = field_names.data[f];
+				const char* pattern = sprintf_intern("case %s: return f%s_s%s;",field,field,name);
+				char* p = strstr(open,pattern);
+				if(!p || p >= end) continue;
+				size_t n = strlen(pattern);
+				if(p[n] == '\n') ++n;
+				memmove(p,p+n,strlen(p+n)+1);
+				end -= n;
+				++res;
+			}
+		}
+		free(fields);
+	}
+	return res;
+}
+
 static void
 gen_kernels_recursive(const ASTNode* node, char** dfunctions,
             const bool gen_mem_accesses, int* curr_kernel, gen_kernels_dfunc_info* dfunc_info)
@@ -7657,27 +7787,42 @@ gen_kernels_recursive(const ASTNode* node, char** dfunctions,
       if(compound_statement->lhs)
       {
         replace_preloaded_stencil_calls(compound_statement->lhs, sdefinitions);
-        eliminate_duplicate_stencil_calls(compound_statement);
       }
-      //TP: the kernel body and the called device functions decide which stencil lambdas are still needed
+      //TP: the kernel body and the called device functions decide which stencil lambdas and which of their cases are still needed
       {
-        char* body = NULL;
-        size_t body_size = 0;
-        FILE* body_fp = open_memstream(&body, &body_size);
-        if(compound_statement->lhs) print_node_text(body_fp, compound_statement->lhs);
-        fprintf(body_fp, "\n");
+        char* dfuncs_text = NULL;
+        size_t dfuncs_text_size = 0;
+        FILE* dfuncs_fp = open_memstream(&dfuncs_text, &dfuncs_text_size);
         for(size_t j = 0; j < called_dfuncs.size; ++j)
           if(called_dfuncs.data[j] >= 0 && (size_t)called_dfuncs.data[j] < calling_info.names.size) dfunc_info->called[called_dfuncs.data[j]] = true;
         for(size_t index = 0; index < dfunc_info->n; ++index)
         {
           const int call_index = dfunc_info->call_index[index];
-          if(call_index >= 0 && dfunc_info->called[call_index]) fprintf(body_fp, "%s\n", dfunctions[dfunc_info->dfunc_index[index]]);
+          if(call_index >= 0 && dfunc_info->called[call_index]) fprintf(dfuncs_fp, "%s\n", dfunctions[dfunc_info->dfunc_index[index]]);
         }
         for(size_t j = 0; j < called_dfuncs.size; ++j)
           if(called_dfuncs.data[j] >= 0 && (size_t)called_dfuncs.data[j] < calling_info.names.size) dfunc_info->called[called_dfuncs.data[j]] = false;
+        fclose(dfuncs_fp);
+        //TP: before the elimination of duplicate calls, which moves calls into the prefixes of statements
+        {
+          char* kernel_text = NULL;
+          size_t kernel_text_size = 0;
+          FILE* kernel_fp = open_memstream(&kernel_text, &kernel_text_size);
+          if(compound_statement->lhs) print_node_text(kernel_fp, compound_statement->lhs);
+          fclose(kernel_fp);
+          prune_unreachable_stencil_cases(sdefinitions, compound_statement->lhs, kernel_text, dfuncs_text);
+          free(kernel_text);
+        }
+        if(compound_statement->lhs) eliminate_duplicate_stencil_calls(compound_statement);
+        char* body = NULL;
+        size_t body_size = 0;
+        FILE* body_fp = open_memstream(&body, &body_size);
+        if(compound_statement->lhs) print_node_text(body_fp, compound_statement->lhs);
+        fprintf(body_fp, "\n%s", dfuncs_text);
         fclose(body_fp);
         remove_unreferenced_stencil_lambdas(sdefinitions, body);
         free(body);
+        free(dfuncs_text);
       }
       append_to_prefix(prefix, &prefix_len, len, sdefinitions);
       free(sdefinitions);
