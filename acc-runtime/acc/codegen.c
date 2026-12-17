@@ -761,6 +761,8 @@ typedef struct
 	string_vec user_structs;
 	string_vec* user_struct_field_names;
 	string_vec* user_struct_field_types;
+	//TP: the array dimensions of the struct members ("[N]" for a member declared as name[N], "" otherwise)
+	string_vec* user_struct_field_dims;
 } structs_info;
 
 static structs_info s_info;
@@ -773,6 +775,7 @@ free_structs_info(structs_info* info)
 	{
 		free_str_vec(&info->user_struct_field_names[i]);
 		free_str_vec(&info->user_struct_field_types[i]);
+		free_str_vec(&info->user_struct_field_dims[i]);
 	}
 }
 
@@ -3015,14 +3018,16 @@ get_structs_info()
 {
 	string_vec* names   = malloc(sizeof(string_vec)*100);
 	string_vec* types   = malloc(sizeof(string_vec)*100);
+	string_vec* dims    = malloc(sizeof(string_vec)*100);
 	string_vec  structs = VEC_INITIALIZER;
 	for(int i = 0; i < 100; ++i)
 	{
 		string_vec tmp = VEC_INITIALIZER;
 		names[i] = tmp;
 		types[i] = tmp;
+		dims[i]  = tmp;
 	}
-	structs_info res = {.user_structs = structs, .user_struct_field_names = names, .user_struct_field_types = types};
+	structs_info res = {.user_structs = structs, .user_struct_field_names = names, .user_struct_field_types = types, .user_struct_field_dims = dims};
 	return res;
 }
 static inline void
@@ -3034,6 +3039,18 @@ process_declaration(const ASTNode* field,int struct_index,structs_info* params)
 	}
 	push(&(params->user_struct_field_types[struct_index]), get_node(NODE_TSPEC,field)->lhs->buffer);
 	push(&(params->user_struct_field_names[struct_index]), get_node_by_token(IDENTIFIER,field->rhs)->buffer);
+	//TP: fixed size array members, e.g. long long words[N]. The dimensions are emitted as is to the C struct
+	//    so they have to be compile-time constants of the generated headers (e.g. NUM_FIELDS)
+	const ASTNode* array_access = get_node(NODE_ARRAY_ACCESS,field->rhs);
+	const char* dims = "";
+	if(array_access)
+	{
+		const char* declarator = combine_all_new(array_access);
+		dims = strchr(declarator,'[');
+		if(!dims) fatal("Was not able to get the array dimensions of the struct member: %s\n",declarator);
+		if(strchr(dims+1,'[')) fatal("Only one-dimensional arrays are supported as struct members: %s\n",declarator);
+	}
+	push(&(params->user_struct_field_dims[struct_index]), intern(dims));
 }
 void
 read_user_structs_recursive(const ASTNode* node, structs_info* params)
@@ -3655,7 +3672,8 @@ gen_user_structs()
 			{
 				const char* type = s_info.user_struct_field_types[i].data[j];
 				const char* name = s_info.user_struct_field_names[i].data[j];
-				fprintf(fp, "%s %s;", type_output(type), name);
+				const char* dims = s_info.user_struct_field_dims[i].data[j];
+				fprintf(fp, "%s %s%s;", type_output(type), name, dims);
 			}
 			fprintf(fp, "} %s;\n", s_info.user_structs.data[i]);
 		}
@@ -5883,6 +5901,9 @@ get_user_struct_member_expr(const ASTNode* node)
 			return NULL;
 		}
 		const char* res = info.user_struct_field_types[index].data[field_index];
+		//TP: an array member is typed as a pointer, the same as array params, so that indexing it gives the element type
+		if(info.user_struct_field_dims[index].data[field_index][0] != '\0')
+			return sprintf_intern("%s*",res);
 		return res;
 }
 void
@@ -8564,9 +8585,17 @@ gen_user_defines(const ASTNode* root_in, const char* out)
 	  for(size_t j = 0; j < s_info.user_struct_field_names[i].size; ++j)
 	  {
 		const char* middle = (j < s_info.user_struct_field_names[i].size -1) ? "res += \",\";\n" : "";
-		fprintf_filename("to_str_funcs.h","res += to_str(value.%s);\n"
-				"%s"
-		,s_info.user_struct_field_names[i].data[j],middle);
+		const char* member = s_info.user_struct_field_names[i].data[j];
+		if(s_info.user_struct_field_dims[i].data[j][0] != '\0')
+			fprintf_filename("to_str_funcs.h","res += \"[\";\n"
+					"for(size_t k = 0; k < sizeof(value.%s)/sizeof(value.%s[0]); ++k) {if(k) res += \",\"; res += to_str(value.%s[k]);}\n"
+					"res += \"]\";\n"
+					"%s"
+			,member,member,member,middle);
+		else
+			fprintf_filename("to_str_funcs.h","res += to_str(value.%s);\n"
+					"%s"
+			,member,middle);
 	  }
 	  fprintf_filename("to_str_funcs.h",
 			  "res += \"}\";\n"

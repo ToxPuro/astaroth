@@ -21,7 +21,7 @@
   Halo packing. The kernels are the DSL kernels AC_PACK_FULL, AC_UNPACK_FULL, AC_PACK_PARTIAL, AC_UNPACK_PARTIAL,
   AC_PACK_PARTIAL_RB, AC_MOVE_PARTIAL and AC_SHEAR_UNPACK_PARTIAL in acc-runtime/built-in/kernels.h, launched through
   acLaunchKernel. It launches their contiguous variant if the fields they access are contiguous in memory: the kernel
-  params are then a single base pointer (and for the partial kernels the 128-bit field mask) instead of the field pointers.
+  params are then a single base pointer (and for the partial kernels the AcFieldMask) instead of the field pointers.
   The kernels are autotuned locally per segment shape (no MPI gather, see acc_runtime.cu), since the ranks pack their
   segments asynchronously and in different orders.
 
@@ -31,13 +31,9 @@
 */
 //TP: the fields a partial packing kernel operates on are passed as a bitmask (bit f set: Field f is selected)
 //    instead of a list of VertexBufferHandles, to keep the kernel parameter list short.
-//    Two 64-bit words: supports up to AC_FIELD_MASK_MAX_FIELDS fields. See ac_field_selected in ac_packing_helpers.h.
+//    AcFieldMask is a DSL struct (built-in/typedefs.h) sized by the number of fields, so there is no limit on the field count.
+//    See ac_field_selected in ac_packing_helpers.h.
 //    The selected fields are packed in ascending Field order (the same on the packing and unpacking side).
-#define AC_FIELD_MASK_MAX_FIELDS (128)
-typedef struct
-{
-	unsigned long long bits[2];
-} AcFieldMask;
 static AcFieldMask
 ac_make_field_mask(const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs)
 {
@@ -45,20 +41,21 @@ ac_make_field_mask(const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs)
 	for(size_t i = 0; i < num_vtxbufs; ++i)
 	{
 		const int field = vtxbufs[i];
-		if(field < 0 || field >= AC_FIELD_MASK_MAX_FIELDS)
+		if(field < 0 || field >= NUM_FIELDS)
 		{
-			fprintf(stderr,"AC ERROR: the packing kernels support only fields with index < %d (got %d)\n",AC_FIELD_MASK_MAX_FIELDS,field);
+			fprintf(stderr,"AC ERROR: invalid field index %d given to a packing kernel (NUM_FIELDS = %d)\n",field,NUM_FIELDS);
 			fflush(stderr);
 			exit(EXIT_FAILURE);
 		}
 		const unsigned long long bit = 1ULL << (field % 64);
-		if(mask.bits[field / 64] & bit)
+		unsigned long long word = (unsigned long long)mask.words[field / 64];
+		if(word & bit)
 		{
 			fprintf(stderr,"AC ERROR: field %d given twice to a packing kernel\n",field);
 			fflush(stderr);
 			exit(EXIT_FAILURE);
 		}
-		mask.bits[field / 64] |= bit;
+		mask.words[field / 64] = (long long)(word | bit);
 	}
 	return mask;
 }
@@ -115,7 +112,7 @@ acKernelPackData(const cudaStream_t stream, const VertexBufferArray vba,
     const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     VertexBufferArray dsl_vba = vba;
     acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_PACK_PARTIAL, (AcReal*)packed, single_packed, reinterpret_cast<float*>(half_packed), vba_start, dims,
-                       (long long)fields.bits[0], (long long)fields.bits[1], (int)comm_precision);
+                       fields, (int)comm_precision);
     return acLaunchKernel(AC_PACK_PARTIAL, stream, vba_start, vba_start + dims, dsl_vba);
 }
 
@@ -138,7 +135,7 @@ acKernelPackDataRB(const cudaStream_t stream, const VertexBufferArray vba,
     const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     VertexBufferArray dsl_vba = vba;
     acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_PACK_PARTIAL_RB, (AcReal*)packed, vba_start, dims,
-                       (long long)fields.bits[0], (long long)fields.bits[1]);
+                       fields);
     return acLaunchKernel(AC_PACK_PARTIAL_RB, stream, start, dims, dsl_vba);
 }
 
@@ -169,7 +166,7 @@ acKernelUnpackData(const cudaStream_t stream,
     VertexBufferArray dsl_vba = vba;
     acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_UNPACK_PARTIAL, const_cast<AcReal*>(packed),
                        const_cast<float*>(single_packed), reinterpret_cast<float*>(const_cast<__half*>(half_packed)), vba_start, dims,
-                       (long long)fields.bits[0], (long long)fields.bits[1], (int)comm_precision, reverse_y);
+                       fields, (int)comm_precision, reverse_y);
     return acLaunchKernel(AC_UNPACK_PARTIAL, stream, vba_start, vba_start + dims, dsl_vba);
 }
 
@@ -185,7 +182,7 @@ acKernelShearUnpackData(const cudaStream_t stream, const AcRealPacked* packed,
     const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     VertexBufferArray dsl_vba = vba;
     acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_SHEAR_UNPACK_PARTIAL, const_cast<AcReal*>(packed), vba_start, dims,
-                       (long long)fields.bits[0], (long long)fields.bits[1], (int)num_vtxbufs,
+                       fields, (int)num_vtxbufs,
                        (AcReal)coeffs.c1, (AcReal)coeffs.c2, (AcReal)coeffs.c3, (AcReal)coeffs.c4, (AcReal)coeffs.c5, (AcReal)coeffs.c6,
                        offset);
     return acLaunchKernel(AC_SHEAR_UNPACK_PARTIAL, stream, vba_start, vba_start + dims, dsl_vba);
@@ -207,7 +204,7 @@ acKernelMoveData(const cudaStream_t stream, const Volume src_start, const Volume
     const AcFieldMask fields = ac_make_field_mask(vtxbufs,num_vtxbufs);
     VertexBufferArray dsl_vba = vba;
     acLoadKernelParams(dsl_vba.on_device.kernel_input_params, AC_MOVE_PARTIAL, src_start, dst_start, src_dims,
-                       (long long)fields.bits[0], (long long)fields.bits[1]);
+                       fields);
     return acLaunchKernel(AC_MOVE_PARTIAL, stream, dst_start, dst_start + src_dims, dsl_vba);
 }
 

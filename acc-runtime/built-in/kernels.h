@@ -407,12 +407,12 @@ utility Kernel AC_UNPACK_FULL(const real[] ac_packed, Volume ac_segment_start, V
     }
 }
 
-//TP: the partial halo packing kernels. They operate on the fields selected by the 128-bit mask ac_fields_lo (fields 0..63) / ac_fields_hi (fields 64..127),
+//TP: the partial halo packing kernels. They operate on the fields selected by the mask ac_fields (AcFieldMask, built-in/typedefs.h),
 //    see ac_field_selected, and pack them in ascending Field order. Being DSL kernels they get the contiguous
 //    variant (single base pointer for the fields) automatically; acLaunchKernel checks the contiguity of the
 //    selected fields only (fields of reduced storage precision are never contiguous, so then the normal variant is used).
 utility Kernel AC_PACK_PARTIAL(real[] ac_packed, float[] ac_single_packed, float[] ac_half_packed, Volume ac_segment_start, Volume ac_segment_dims,
-                               long long ac_fields_lo, long long ac_fields_hi, int ac_comm_precision)
+                               AcFieldMask ac_fields, int ac_comm_precision)
 {
     const int ac_i_packed = vertexIdx.x - ac_segment_start.x
     const int ac_j_packed = vertexIdx.y - ac_segment_start.y
@@ -427,7 +427,7 @@ utility Kernel AC_PACK_PARTIAL(real[] ac_packed, float[] ac_single_packed, float
     int ac_i_half   = 0
     for ac_field in 0:NUM_VTXBUF_HANDLES
     {
-        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        if(ac_field_selected(ac_fields, ac_field))
         {
             const Field ac_f = Field(ac_field)
             const real ac_value = ac_f[vertexIdx.x][vertexIdx.y][ac_k_unpacked]
@@ -452,7 +452,7 @@ utility Kernel AC_PACK_PARTIAL(real[] ac_packed, float[] ac_single_packed, float
 
 //TP: reverse_y: halo received across a pole (the rows are mirrored)
 utility Kernel AC_UNPACK_PARTIAL(const real[] ac_packed, const float[] ac_single_packed, const float[] ac_half_packed, Volume ac_segment_start, Volume ac_segment_dims,
-                                 long long ac_fields_lo, long long ac_fields_hi, int ac_comm_precision, bool ac_reverse_y)
+                                 AcFieldMask ac_fields, int ac_comm_precision, bool ac_reverse_y)
 {
     const int ac_i_packed = vertexIdx.x - ac_segment_start.x
     int ac_j_packed = vertexIdx.y - ac_segment_start.y
@@ -468,7 +468,7 @@ utility Kernel AC_UNPACK_PARTIAL(const real[] ac_packed, const float[] ac_single
     int ac_i_half   = 0
     for ac_field in 0:NUM_VTXBUF_HANDLES
     {
-        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        if(ac_field_selected(ac_fields, ac_field))
         {
             const Field ac_f = Field(ac_field)
             real ac_unpacked_value = 0.0
@@ -498,7 +498,7 @@ utility Kernel AC_UNPACK_PARTIAL(const real[] ac_packed, const float[] ac_single
 
 //TP: red-black packing: packs every other point of the segment starting at ac_segment_start.
 //    Launched over [offset, ac_segment_dims) of the packed index space, i.e. vertexIdx is the packed index, not a mesh point.
-utility Kernel AC_PACK_PARTIAL_RB(real[] ac_packed, Volume ac_segment_start, Volume ac_segment_dims, long long ac_fields_lo, long long ac_fields_hi)
+utility Kernel AC_PACK_PARTIAL_RB(real[] ac_packed, Volume ac_segment_start, Volume ac_segment_dims, AcFieldMask ac_fields)
 {
     const int ac_packed_idx = vertexIdx.x + vertexIdx.y*ac_segment_dims.x + vertexIdx.z*ac_segment_dims.x*ac_segment_dims.y
     const int ac_segment_size = ac_segment_dims.x*ac_segment_dims.y*ac_segment_dims.z
@@ -508,7 +508,7 @@ utility Kernel AC_PACK_PARTIAL_RB(real[] ac_packed, Volume ac_segment_start, Vol
     int ac_i = 0
     for ac_field in 0:NUM_VTXBUF_HANDLES
     {
-        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        if(ac_field_selected(ac_fields, ac_field))
         {
             const Field ac_f = Field(ac_field)
             ac_packed[ac_packed_idx + ac_i*ac_segment_size] = ac_f[ac_x][ac_y][ac_z]
@@ -519,14 +519,14 @@ utility Kernel AC_PACK_PARTIAL_RB(real[] ac_packed, Volume ac_segment_start, Vol
 
 //TP: copies the segment [ac_src_start, ac_src_start + ac_dims) to [ac_dst_start, ac_dst_start + ac_dims) within the process
 //    (the halo exchange with itself). Launched over the destination segment.
-utility Kernel AC_MOVE_PARTIAL(Volume ac_src_start, Volume ac_dst_start, Volume ac_dims, long long ac_fields_lo, long long ac_fields_hi)
+utility Kernel AC_MOVE_PARTIAL(Volume ac_src_start, Volume ac_dst_start, Volume ac_dims, AcFieldMask ac_fields)
 {
     const int ac_x = vertexIdx.x - ac_dst_start.x + ac_src_start.x
     const int ac_y = vertexIdx.y - ac_dst_start.y + ac_src_start.y
     const int ac_z = ac_coarse_z_src(ac_y, vertexIdx.z - ac_dst_start.z + ac_src_start.z, ac_src_start.z, ac_dims.z)
     for ac_field in 0:NUM_VTXBUF_HANDLES
     {
-        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        if(ac_field_selected(ac_fields, ac_field))
         {
             const Field ac_f = Field(ac_field)
             real ac_value = ac_f[ac_x][ac_y][ac_z]
@@ -550,7 +550,7 @@ ac_shear_packed_index(int ac_x, int ac_y, int ac_z, int ac_field_slot, int3 ac_m
 }
 //TP: unpacks the shearing-periodic halos, interpolating in y with the 6-point coefficients ac_c1..ac_c6.
 //    The message has the y extent AC_nlocal.y (whole side), the launch the extent of the segment.
-utility Kernel AC_SHEAR_UNPACK_PARTIAL(const real[] ac_packed, Volume ac_segment_start, Volume ac_segment_dims, long long ac_fields_lo, long long ac_fields_hi, int ac_num_fields,
+utility Kernel AC_SHEAR_UNPACK_PARTIAL(const real[] ac_packed, Volume ac_segment_start, Volume ac_segment_dims, AcFieldMask ac_fields, int ac_num_fields,
                                        real ac_c1, real ac_c2, real ac_c3, real ac_c4, real ac_c5, real ac_c6, int ac_offset)
 {
     const int ac_x = vertexIdx.x - ac_segment_start.x
@@ -561,7 +561,7 @@ utility Kernel AC_SHEAR_UNPACK_PARTIAL(const real[] ac_packed, Volume ac_segment
     int ac_i = 0
     for ac_field in 0:NUM_VTXBUF_HANDLES
     {
-        if(ac_field_selected(ac_fields_lo, ac_fields_hi, ac_field))
+        if(ac_field_selected(ac_fields, ac_field))
         {
             const Field ac_f = Field(ac_field)
             real ac_res = 0.0

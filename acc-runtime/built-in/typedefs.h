@@ -234,3 +234,11 @@ enum AcPrecision
 	AC_SINGLE_PRECISION,
 	AC_HALF_PRECISION
 };
+
+//TP: field selection mask of the partial halo packing kernels (built-in/kernels.h): bit f%64 of words[f/64] is set
+//    iff Field f is selected, see ac_field_selected in api/ac_packing_helpers.h and ac_make_field_mask in src/core/kernels/packing.cuh.
+//    Sized by the number of fields (one spare word when NUM_FIELDS is a multiple of 64, which also avoids a zero-length array).
+struct AcFieldMask
+{
+	long long words[NUM_FIELDS/64+1];
+};

@@ -766,25 +766,24 @@ get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], 
 
 // Returns true and fills dst if all fields accessed by the kernel are of the default size and contiguous in memory,
 // in which case the contiguous variant of the kernel can be launched. If not and reason is given, writes why to it.
-// The partial halo packing kernels (built-in/kernels.h) operate on the fields selected by the 128-bit mask in their
+// The partial halo packing kernels (built-in/kernels.h) operate on the fields selected by the AcFieldMask in their
 // input params (see ac_field_selected), through vba.in only. Returns false for the other kernels.
 static bool
 get_packing_field_accesses(const AcKernel kernel, const acKernelInputParams& params, AcKernelFieldAccesses* accesses)
 {
-  long long lo = 0, hi = 0;
+  const AcFieldMask* mask = NULL;
   switch (kernel)
   {
-    case AC_PACK_PARTIAL:         lo = params.AC_PACK_PARTIAL.ac_fields_lo;         hi = params.AC_PACK_PARTIAL.ac_fields_hi;         break;
-    case AC_UNPACK_PARTIAL:       lo = params.AC_UNPACK_PARTIAL.ac_fields_lo;       hi = params.AC_UNPACK_PARTIAL.ac_fields_hi;       break;
-    case AC_PACK_PARTIAL_RB:      lo = params.AC_PACK_PARTIAL_RB.ac_fields_lo;      hi = params.AC_PACK_PARTIAL_RB.ac_fields_hi;      break;
-    case AC_MOVE_PARTIAL:         lo = params.AC_MOVE_PARTIAL.ac_fields_lo;         hi = params.AC_MOVE_PARTIAL.ac_fields_hi;         break;
-    case AC_SHEAR_UNPACK_PARTIAL: lo = params.AC_SHEAR_UNPACK_PARTIAL.ac_fields_lo; hi = params.AC_SHEAR_UNPACK_PARTIAL.ac_fields_hi; break;
+    case AC_PACK_PARTIAL:         mask = &params.AC_PACK_PARTIAL.ac_fields;         break;
+    case AC_UNPACK_PARTIAL:       mask = &params.AC_UNPACK_PARTIAL.ac_fields;       break;
+    case AC_PACK_PARTIAL_RB:      mask = &params.AC_PACK_PARTIAL_RB.ac_fields;      break;
+    case AC_MOVE_PARTIAL:         mask = &params.AC_MOVE_PARTIAL.ac_fields;         break;
+    case AC_SHEAR_UNPACK_PARTIAL: mask = &params.AC_SHEAR_UNPACK_PARTIAL.ac_fields; break;
     default: return false;
   }
   for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
   {
-    const unsigned long long word = (unsigned long long)(f < 64 ? lo : hi);
-    accesses->in[f]  = f < 128 && ((word >> (f % 64)) & 1ULL);
+    accesses->in[f]  = ((unsigned long long)mask->words[f / 64] >> (f % 64)) & 1ULL;
     accesses->out[f] = false;
   }
   return true;
@@ -855,7 +854,6 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
   }
   else
   {
-	KERNEL_VBA_LAUNCH(kernels_contiguous[kernel],bpg,tpb,smem,stream)(start,end,contiguous_vba);
 #if AC_CONTIGUOUS_KERNELS
 	if (contiguous)
 		KERNEL_VBA_LAUNCH(kernels_contiguous[kernel],bpg,tpb,smem,stream)(start,end,contiguous_vba);

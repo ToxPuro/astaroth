@@ -2,15 +2,13 @@
 // Device helpers of the DSL partial halo packing kernels (AC_PACK_PARTIAL etc. in built-in/kernels.h).
 // Requires vtxbuf_device_precision (vtxbuf_is_communicated_func.h) to be declared before inclusion.
 
-// Field selection: a 128-bit mask passed as two long long kernel params, lo for the fields 0..63 and hi for the
-// fields 64..127. A mask instead of a list of fields keeps the kernel params (and so the union of all kernel params) small.
-// The host side builds the mask with ac_make_field_mask in src/core/kernels/packing.cuh.
+// Field selection: an AcFieldMask (built-in/typedefs.h) kernel param, bit f%64 of words[f/64] set iff Field f is selected.
+// A mask instead of a list of fields keeps the kernel params (and so the union of all kernel params) small: it is sized
+// by the number of fields, 8 bytes per 64 fields. The host side builds the mask with ac_make_field_mask in src/core/kernels/packing.cuh.
 static inline __device__ bool
-ac_field_selected(const long long lo, const long long hi, const int field)
+ac_field_selected(const AcFieldMask& mask, const int field)
 {
-    if (field >= 128) return false;
-    const unsigned long long word = (unsigned long long)(field < 64 ? lo : hi);
-    return (word >> (field % 64)) & 1ULL;
+    return ((unsigned long long)mask.words[field / 64] >> (field % 64)) & 1ULL;
 }
 
 // Reduced-precision halo exchanges (AC_halo_exchange_precision, see built-in/variables.h): a field is communicated

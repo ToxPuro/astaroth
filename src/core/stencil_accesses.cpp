@@ -820,7 +820,7 @@ is_communicated(const Field&)
 }
 //TP: same for the field mask of the partial packing kernels: the mask params are zero during the analysis
 static bool
-ac_field_selected(const long long, const long long, const int)
+ac_field_selected(const AcFieldMask&, const int)
 {
 	return true;
 }
