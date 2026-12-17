@@ -64,7 +64,7 @@ rk3(Field3 field, real3 roc, int step_num, real dt) {
 		    )
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk1_intermediate(Field f, real roc, int step_num, real dt) {
+inline rk1_intermediate(Field f, real roc, int step_num, real dt) {
     //TP: rk1_alpha is always zero
     //return rk1_alpha[step_num] * previous(f) + roc * dt
     suppress_unused_warning(step_num)
@@ -72,7 +72,7 @@ rk1_intermediate(Field f, real roc, int step_num, real dt) {
     return roc*dt;
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk1_intermediate(Field3 f, real3 roc, int step_num, real dt)
+inline rk1_intermediate(Field3 f, real3 roc, int step_num, real dt)
 {
   return real3( rk1_intermediate(f.x,roc.x,step_num,dt),
                 rk1_intermediate(f.y,roc.y,step_num,dt),
@@ -80,29 +80,29 @@ rk1_intermediate(Field3 f, real3 roc, int step_num, real dt)
               )
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk1_final(Field f,int step_num) {
+inline rk1_final(Field f,int step_num) {
     return previous(f) + rk1_beta[step_num] * value(f)
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk1_final(Field3 f, int step_num){
+inline rk1_final(Field3 f, int step_num){
   return real3( rk1_final(f.x,step_num),
                 rk1_final(f.y,step_num),
                 rk1_final(f.z,step_num)
               )
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk1_final(real f, real w, int step_num) {
+inline rk1_final(real f, real w, int step_num) {
     return f + rk1_beta[step_num] * w
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk1_final(real3 f,real3 w,int step_num){
+inline rk1_final(real3 f,real3 w,int step_num){
   return real3( rk1_final(f.x,w.x,step_num),
                 rk1_final(f.y,w.y,step_num),
                 rk1_final(f.z,w.z,step_num)
               )
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk2_intermediate(Field f, real roc, int step_num, real dt) {
+inline rk2_intermediate(Field f, real roc, int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
 	    return roc
@@ -111,7 +111,7 @@ rk2_intermediate(Field f, real roc, int step_num, real dt) {
     return rk2_alpha[step_num] * previous_value + roc * dt
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk2_intermediate(Field3 f, real3 roc, int step_num, real dt)
+inline rk2_intermediate(Field3 f, real3 roc, int step_num, real dt)
 {
   return real3( rk2_intermediate(f.x,roc.x,step_num,dt),
                 rk2_intermediate(f.y,roc.y,step_num,dt),
@@ -119,11 +119,11 @@ rk2_intermediate(Field3 f, real3 roc, int step_num, real dt)
               )
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk2_final(Field f,int step_num) {
+inline rk2_final(Field f,int step_num) {
     return previous(f) + rk2_beta[step_num] * value(f)
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk2_final(Field f,int step_num,real dt) {
+inline rk2_final(Field f,int step_num,real dt) {
     if(AC_rk_cumulative_df)
     {
     	return previous(f) + dt*rk2_beta[step_num] * value(f)
@@ -131,14 +131,14 @@ rk2_final(Field f,int step_num,real dt) {
     return previous(f) + rk2_beta[step_num] * value(f)
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk2_final(Field3 f, int step_num, real dt){
+inline rk2_final(Field3 f, int step_num, real dt){
   return real3( rk2_final(f.x,step_num,dt),
                 rk2_final(f.y,step_num,dt),
                 rk2_final(f.z,step_num,dt)
               )
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk2_final(real f, real w, int step_num,real dt) {
+inline rk2_final(real f, real w, int step_num,real dt) {
     if(AC_rk_cumulative_df)
     {
     	return f + dt*rk2_beta[step_num] * w
@@ -146,14 +146,14 @@ rk2_final(real f, real w, int step_num,real dt) {
     return f + rk2_beta[step_num] * w
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk2_final(real3 f,real3 w,int step_num, real dt){
+inline rk2_final(real3 f,real3 w,int step_num, real dt){
   return real3( rk2_final(f.x,w.x,step_num,dt),
                 rk2_final(f.y,w.y,step_num,dt),
                 rk2_final(f.z,w.z,step_num,dt)
               )
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_intermediate(Field f, real roc, int step_num, real dt) {
+inline rk3_intermediate(Field f, real roc, int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
 	    return roc
@@ -162,7 +162,7 @@ rk3_intermediate(Field f, real roc, int step_num, real dt) {
     return rk3_alpha[step_num] * previous_value + roc * dt
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_intermediate(Field3 f, real3 roc, int step_num, real dt)
+inline rk3_intermediate(Field3 f, real3 roc, int step_num, real dt)
 {
   return real3( rk3_intermediate(f.x,roc.x,step_num,dt),
                 rk3_intermediate(f.y,roc.y,step_num,dt),
@@ -170,7 +170,7 @@ rk3_intermediate(Field3 f, real3 roc, int step_num, real dt)
               )
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_final(Field f,int step_num, real dt) {
+inline rk3_final(Field f,int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
     	return previous(f) + dt*rk3_beta[step_num] * value(f)
@@ -178,22 +178,22 @@ rk3_final(Field f,int step_num, real dt) {
     return previous(f) + rk3_beta[step_num] * value(f)
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_final(Field f,int step_num) {
+inline rk3_final(Field f,int step_num) {
 	return rk3_final(f,step_num,0.0)
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_final(Field3 f, int step_num,real dt){
+inline rk3_final(Field3 f, int step_num,real dt){
   return real3( rk3_final(f.x,step_num,dt),
                 rk3_final(f.y,step_num,dt),
                 rk3_final(f.z,step_num,dt)
               )
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk3_final(Field3 f, int step_num){
+inline rk3_final(Field3 f, int step_num){
 	return rk3_final(f,step_num,0.0)
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk3_final(real f, real w, int step_num, real dt) {
+inline rk3_final(real f, real w, int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
     	return f + dt*rk3_beta[step_num] * w
@@ -201,22 +201,22 @@ rk3_final(real f, real w, int step_num, real dt) {
     return f + rk3_beta[step_num] * w
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_final(real f, real w, int step_num) {
+inline rk3_final(real f, real w, int step_num) {
 	return rk3_final(f,w,step_num,0.0)
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_final(real3 f,real3 w,int step_num, real dt){
+inline rk3_final(real3 f,real3 w,int step_num, real dt){
   return real3( rk3_final(f.x,w.x,step_num,dt),
                 rk3_final(f.y,w.y,step_num,dt),
                 rk3_final(f.z,w.z,step_num,dt)
               )
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_final(real3 f,real3 w,int step_num){
+inline rk3_final(real3 f,real3 w,int step_num){
 	return rk3_final(f,w,step_num,0.0)
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_intermediate(real w, real roc, int step_num, real dt) {
+inline rk3_intermediate(real w, real roc, int step_num, real dt) {
     // return rk_alpha[AC_step_number] * w + roc * AC_dt
     // This conditional has abysmal performance on AMD for some reason, better performance on NVIDIA than the workaround below
 
@@ -232,7 +232,7 @@ rk3_intermediate(real w, real roc, int step_num, real dt) {
     return rk3_alpha[step_num] * w + roc * dt
 }
 /*--------------------------------------------------------------------------------------------------------------------------*/
-rk3_intermediate(real3 w,real3 roc,int step_num,real dt){
+inline rk3_intermediate(real3 w,real3 roc,int step_num,real dt){
   return real3( rk3_intermediate(w.x,roc.x,step_num,dt),
                 rk3_intermediate(w.y,roc.y,step_num,dt),
                 rk3_intermediate(w.z,roc.z,step_num,dt)
@@ -242,7 +242,7 @@ rk3_intermediate(real3 w,real3 roc,int step_num,real dt){
 
 /*--------------------------------------------------------------------------------------------------------------------------*/
 // AC_rk_order 5 (2N scheme, same structure as rk3: w = alpha*w + dt*roc, f = f + beta*w)
-rk5_intermediate(Field f, real roc, int step_num, real dt) {
+inline rk5_intermediate(Field f, real roc, int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
 	    return roc
@@ -250,40 +250,40 @@ rk5_intermediate(Field f, real roc, int step_num, real dt) {
     previous_value = step_num > 0 ? previous(f) : 0.0;
     return rk5_alpha[step_num] * previous_value + roc * dt
 }
-rk5_intermediate(Field3 f, real3 roc, int step_num, real dt)
+inline rk5_intermediate(Field3 f, real3 roc, int step_num, real dt)
 {
   return real3( rk5_intermediate(f.x,roc.x,step_num,dt),
                 rk5_intermediate(f.y,roc.y,step_num,dt),
                 rk5_intermediate(f.z,roc.z,step_num,dt)
               )
 }
-rk5_final(Field f,int step_num, real dt) {
+inline rk5_final(Field f,int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
     	return previous(f) + dt*rk5_beta[step_num] * value(f)
     }
     return previous(f) + rk5_beta[step_num] * value(f)
 }
-rk5_final(Field3 f, int step_num,real dt){
+inline rk5_final(Field3 f, int step_num,real dt){
   return real3( rk5_final(f.x,step_num,dt),
                 rk5_final(f.y,step_num,dt),
                 rk5_final(f.z,step_num,dt)
               )
 }
-rk5_final(real f, real w, int step_num, real dt) {
+inline rk5_final(real f, real w, int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
     	return f + dt*rk5_beta[step_num] * w
     }
     return f + rk5_beta[step_num] * w
 }
-rk5_final(real3 f,real3 w,int step_num, real dt){
+inline rk5_final(real3 f,real3 w,int step_num, real dt){
   return real3( rk5_final(f.x,w.x,step_num,dt),
                 rk5_final(f.y,w.y,step_num,dt),
                 rk5_final(f.z,w.z,step_num,dt)
               )
 }
-rk5_intermediate_split_first(Field f, int step_num)
+inline rk5_intermediate_split_first(Field f, int step_num)
 {
     previous_value = step_num > 0 ? previous(f) : 0.0;
     return rk5_alpha[step_num] * previous_value
@@ -291,7 +291,7 @@ rk5_intermediate_split_first(Field f, int step_num)
 
 /*--------------------------------------------------------------------------------------------------------------------------*/
 // AC_rk_order 13 (2N scheme, same structure as rk3: w = alpha*w + dt*roc, f = f + beta*w)
-rk13_intermediate(Field f, real roc, int step_num, real dt) {
+inline rk13_intermediate(Field f, real roc, int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
 	    return roc
@@ -299,40 +299,40 @@ rk13_intermediate(Field f, real roc, int step_num, real dt) {
     previous_value = step_num > 0 ? previous(f) : 0.0;
     return rk13_alpha[step_num] * previous_value + roc * dt
 }
-rk13_intermediate(Field3 f, real3 roc, int step_num, real dt)
+inline rk13_intermediate(Field3 f, real3 roc, int step_num, real dt)
 {
   return real3( rk13_intermediate(f.x,roc.x,step_num,dt),
                 rk13_intermediate(f.y,roc.y,step_num,dt),
                 rk13_intermediate(f.z,roc.z,step_num,dt)
               )
 }
-rk13_final(Field f,int step_num, real dt) {
+inline rk13_final(Field f,int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
     	return previous(f) + dt*rk13_beta[step_num] * value(f)
     }
     return previous(f) + rk13_beta[step_num] * value(f)
 }
-rk13_final(Field3 f, int step_num,real dt){
+inline rk13_final(Field3 f, int step_num,real dt){
   return real3( rk13_final(f.x,step_num,dt),
                 rk13_final(f.y,step_num,dt),
                 rk13_final(f.z,step_num,dt)
               )
 }
-rk13_final(real f, real w, int step_num, real dt) {
+inline rk13_final(real f, real w, int step_num, real dt) {
     if(AC_rk_cumulative_df)
     {
     	return f + dt*rk13_beta[step_num] * w
     }
     return f + rk13_beta[step_num] * w
 }
-rk13_final(real3 f,real3 w,int step_num, real dt){
+inline rk13_final(real3 f,real3 w,int step_num, real dt){
   return real3( rk13_final(f.x,w.x,step_num,dt),
                 rk13_final(f.y,w.y,step_num,dt),
                 rk13_final(f.z,w.z,step_num,dt)
               )
 }
-rk13_intermediate_split_first(Field f, int step_num)
+inline rk13_intermediate_split_first(Field f, int step_num)
 {
     previous_value = step_num > 0 ? previous(f) : 0.0;
     return rk13_alpha[step_num] * previous_value
@@ -485,25 +485,25 @@ rkf4_update(real3 df, int step_num, real dt, Field3 ERROR, Field3 BETA, Field3 F
 	return 0.0;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk1_intermediate_split_first(Field f,int step_num)
+inline rk1_intermediate_split_first(Field f,int step_num)
 {
 	suppress_unused_warning(f)
 	return 0.0
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk2_intermediate_split_first(Field f, int step_num)
+inline rk2_intermediate_split_first(Field f, int step_num)
 {
     previous_value = step_num > 0 ? previous(f) : 0.0;
     return rk2_alpha[step_num] * previous_value
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk3_intermediate_split_first(Field f, int step_num)
+inline rk3_intermediate_split_first(Field f, int step_num)
 {
     previous_value = step_num > 0 ? previous(f) : 0.0;
     return rk3_alpha[step_num] * previous_value
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_intermediate_split_first(Field f, int step_num)
+inline rk_intermediate_split_first(Field f, int step_num)
 {
 	if(!AC_rk_cumulative_df)
 	{
@@ -523,7 +523,7 @@ rk_intermediate_split_first(Field f, int step_num)
 		return 0.0;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_intermediate_split_first(Field3 f, int step_num)
+inline rk_intermediate_split_first(Field3 f, int step_num)
 {
 	if(!AC_rk_cumulative_df)
 	{
@@ -545,7 +545,7 @@ rk_intermediate_split_first(Field3 f, int step_num)
 #ifndef AC_RK_SKIP_POINT
 #define AC_RK_SKIP_POINT (false)
 #endif
-rk_intermediate(Field f, real df_in, int step_num, real dt)
+inline rk_intermediate(Field f, real df_in, int step_num, real dt)
 {
 	df = AC_RK_SKIP_POINT ? 0.0 : df_in
 	if(AC_rk_order == 1)
@@ -565,7 +565,7 @@ rk_intermediate(Field f, real df_in, int step_num, real dt)
 	}
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_intermediate(Field3 f, real3 df, int step_num, real dt)
+inline rk_intermediate(Field3 f, real3 df, int step_num, real dt)
 {
 	return real3(
 			rk_intermediate(f.x,df.x,step_num,dt),
@@ -574,7 +574,7 @@ rk_intermediate(Field3 f, real3 df, int step_num, real dt)
 			)
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_final(Field f, int step_num, real dt)
+inline rk_final(Field f, int step_num, real dt)
 {
 	if(AC_rk_order == 1)
 		return rk1_final(f,step_num)
@@ -590,7 +590,7 @@ rk_final(Field f, int step_num, real dt)
 		return 0.0;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_final(Field f, real w, int step_num,real dt)
+inline rk_final(Field f, real w, int step_num,real dt)
 {
 	if(AC_rk_order == 1)
 		return rk1_final(f,w,step_num)
@@ -606,7 +606,7 @@ rk_final(Field f, real w, int step_num,real dt)
 		return 0.0;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_final(Field3 f, int step_num,real dt)
+inline rk_final(Field3 f, int step_num,real dt)
 {
 	if(AC_rk_order == 1)
 		return rk1_final(f,step_num)
@@ -622,7 +622,7 @@ rk_final(Field3 f, int step_num,real dt)
 		return real3(0.0,0.0,0.0);
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_final(Field3 f, real3 w, int step_num,real dt)
+inline rk_final(Field3 f, real3 w, int step_num,real dt)
 {
 	if(AC_rk_order == 1)
 		return rk1_final(f,w,step_num)
@@ -647,22 +647,22 @@ rk_number_of_substeps()
 	return AC_rk_order;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_intermediate_update(Field f, real df, int step_num, real dt)
+inline rk_intermediate_update(Field f, real df, int step_num, real dt)
 {
 		write(f,rk_intermediate(f,df,step_num,dt))
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_intermediate_update(Field3 f, real3 df, int step_num, real dt)
+inline rk_intermediate_update(Field3 f, real3 df, int step_num, real dt)
 {
 		write(f,rk_intermediate(f,df,step_num,dt))
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_final_update(Field f, int step_num,real dt)
+inline rk_final_update(Field f, int step_num,real dt)
 {
 	write(f,rk_final(f,step_num,dt))
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-rk_final_update(Field3 f, int step_num,real dt)
+inline rk_final_update(Field3 f, int step_num,real dt)
 {
 	write(f,rk_final(f,step_num,dt))
 }

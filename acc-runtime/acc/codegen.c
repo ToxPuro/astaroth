@@ -7360,7 +7360,10 @@ get_enclosing_loop_range(const ASTNode* node, const char* var, int* start, int* 
 		size_t len = 0;
 		for(const char* c = str; *c; ++c) if(!isspace((unsigned char)*c)) s[len++] = *c;
 		s[len] = '\0';
+		//TP: also for(auto var=start;...) and for(int var=start;...) (whitespace is removed above)
 		const char* prefix = sprintf_intern("for(%s=",var);
+		if(strncmp(s,prefix,strlen(prefix))) prefix = sprintf_intern("for(auto%s=",var);
+		if(strncmp(s,prefix,strlen(prefix))) prefix = sprintf_intern("for(int%s=",var);
 		bool res = false;
 		if(!strncmp(s,prefix,strlen(prefix)))
 		{
@@ -7436,6 +7439,11 @@ resolve_compile_time_field(const char* expr)
 	if(val.kind != 2) return NULL;
 	return get_field_enum_names().data[val.v[0]];
 }
+static bool
+is_previous_call_name(const char* name)
+{
+	return !strcmp(name,"previous_AC_MANGLED_NAME__Field") || !strcmp(name,"previous_base");
+}
 static int
 replace_preloaded_stencil_calls(ASTNode* node, const char* sdefinitions)
 {
@@ -7445,14 +7453,20 @@ replace_preloaded_stencil_calls(ASTNode* node, const char* sdefinitions)
 	if(!(node->type & NODE_FUNCTION_CALL) || !node->lhs || !node->rhs) return res;
 	const ASTNode* id = get_node_by_token(IDENTIFIER,node->lhs);
 	if(!id || !id->buffer) return res;
-	const Symbol* sym = get_symbol(NODE_VARIABLE_ID | NODE_FUNCTION_ID,id->buffer,NULL);
-	if(!sym || sym->tspecifier != STENCIL_STR) return res;
+	//TP: previous(f) of a field preloaded by stencilgen (fF_prev, a case of previous_base) is replaced in the same way as stencil calls
+	const bool is_previous = is_previous_call_name(id->buffer);
+	if(!is_previous)
+	{
+		const Symbol* sym = get_symbol(NODE_VARIABLE_ID | NODE_FUNCTION_ID,id->buffer,NULL);
+		if(!sym || sym->tspecifier != STENCIL_STR) return res;
+	}
 	node_vec args = get_nodes_in_list(node->rhs);
 	const char* field = args.size == 1 ? resolve_compile_time_field(combine_all_new(args.data[0])) : NULL;
 	free_node_vec(&args);
 	if(!field) return res;
-	const char* preloaded = sprintf_intern("f%s_s%s",field,id->buffer);
-	if(!strstr(sdefinitions,sprintf_intern("case %s: return %s;",field,preloaded))) return res;
+	const char* preloaded = is_previous ? sprintf_intern("f%s_prev",field) : sprintf_intern("f%s_s%s",field,id->buffer);
+	const char* case_str  = is_previous ? sprintf_intern("case %s: { return %s; }",field,preloaded) : sprintf_intern("case %s: return %s;",field,preloaded);
+	if(!strstr(sdefinitions,case_str)) return res;
 	replace_node(node,create_primary_expression(preloaded));
 	return res+1;
 }
@@ -7717,7 +7731,9 @@ collect_stencil_call_fields(const ASTNode* node, const char* name, bool* fields,
 	if(node->rhs) res &= collect_stencil_call_fields(node->rhs,name,fields,n_fields,n_calls);
 	if(!(node->type & NODE_FUNCTION_CALL) || !node->lhs || !node->rhs) return res;
 	const ASTNode* id = get_node_by_token(IDENTIFIER,node->lhs);
-	if(!id || !id->buffer || strcmp(id->buffer,name)) return res;
+	//TP: name "previous_base" stands for all the previous calls: previous_base directly and through the previous wrapper
+	if(!id || !id->buffer) return res;
+	if(!strcmp(name,"previous_base") ? !is_previous_call_name(id->buffer) : strcmp(id->buffer,name) != 0) return res;
 	++(*n_calls);
 	node_vec args = get_nodes_in_list(node->rhs);
 	if(args.size != 1) res = false;
@@ -7725,50 +7741,1150 @@ collect_stencil_call_fields(const ASTNode* node, const char* name, bool* fields,
 	free_node_vec(&args);
 	return res;
 }
+//TP: whether node is inside a loop: there a read would be repeated in every iteration
+static bool
+is_inside_loop(const ASTNode* node)
+{
+	for(const ASTNode* n = node->parent; n; n = n->parent)
+	{
+		const ASTNode* head = n->lhs;
+		if(head && head->lhs && head->lhs->buffer &&
+		   (!strcmp(head->lhs->buffer,"for") || !strcmp(head->lhs->buffer,"while") || !strcmp(head->lhs->buffer,"do"))) return true;
+		if(n->type & NODE_KFUNCTION) return false;
+		if(n->type & NODE_DFUNCTION) return true; //TP: a lambda can be called many times
+	}
+	return false;
+}
+static int
+count_identifier_nodes_inside_loops(const ASTNode* node, const char* name)
+{
+	int res = 0;
+	if(node->lhs) res += count_identifier_nodes_inside_loops(node->lhs,name);
+	if(node->rhs) res += count_identifier_nodes_inside_loops(node->rhs,name);
+	if(node->token == IDENTIFIER && node->buffer && !strcmp(node->buffer,name) && is_inside_loop(node)) ++res;
+	return res;
+}
+static int
+replace_identifier_nodes(ASTNode* node, const char* name, const char* replacement)
+{
+	int res = 0;
+	if(node->lhs) res += replace_identifier_nodes(node->lhs,name,replacement);
+	if(node->rhs) res += replace_identifier_nodes(node->rhs,name,replacement);
+	if(node->token == IDENTIFIER && node->buffer && !strcmp(node->buffer,name) && !node->lhs && !node->rhs)
+	{
+		replace_node(node,create_primary_expression(replacement));
+		++res;
+	}
+	return res;
+}
+//TP: a previous value preloaded by stencilgen (const auto fF_prev = <read>;) that is used once in the kernel after the cases of
+//    previous_base returning it were pruned is read at its use instead: the same number of reads, but the value is not live from the
+//    start of the kernel, so the statements using it can be moved to where the value is needed (sink_accumulators).
+//    An unused one is removed
+static int
+inline_single_use_previous_preloads(char* sdefinitions, ASTNode* kernel_body, const char* kernel_text, const char* dfuncs_text)
+{
+	int res = 0;
+	const char* decl_prefix = "const auto f";
+	for(char* decl = strstr(sdefinitions,decl_prefix); decl; )
+	{
+		char* name_begin = decl + strlen("const auto ");
+		char* eq = strstr(name_begin," = ");
+		char* semi = eq ? strchr(eq,';') : NULL;
+		if(!eq || !semi) break;
+		const char* name = sprintf_intern("%.*s",(int)(eq-name_begin),name_begin);
+		const size_t name_len = strlen(name);
+		const bool is_prev = name_len > 5 && !strcmp(name+name_len-5,"_prev") && !strchr(name,' ');
+		char* decl_end = semi+1;
+		if(!is_prev || count_identifier_occurrences(sdefinitions,name,decl,decl_end))
+		{
+			decl = strstr(decl_end,decl_prefix);
+			continue;
+		}
+		const int uses = count_identifier_occurrences(kernel_text,name,NULL,NULL);
+		const int dfunc_uses = count_identifier_occurrences(dfuncs_text,name,NULL,NULL);
+		bool remove = false;
+		if(uses == 0 && dfunc_uses == 0) remove = true;
+		//TP: one use in the text is one read only if it is not repeated by a loop
+		else if(uses == 1 && dfunc_uses == 0 && kernel_body && !count_identifier_nodes_inside_loops(kernel_body,name))
+		{
+			const char* read = sprintf_intern("(%.*s)",(int)(semi-(eq+3)),eq+3);
+			remove = replace_identifier_nodes(kernel_body,name,read) == 1;
+			if(!remove) fatal("inline_single_use_previous_preloads: %s occurs once in the kernel text but not once as an identifier\n",name);
+		}
+		if(remove)
+		{
+			if(*decl_end == '\n') ++decl_end;
+			memmove(decl,decl_end,strlen(decl_end)+1);
+			++res;
+			decl = strstr(decl,decl_prefix);
+		}
+		else decl = strstr(decl_end,decl_prefix);
+	}
+	return res;
+}
+//TP: the definition in text that equals def ignoring whitespace, as [*begin,*end). Both NULL if there is none
+static void
+find_dfunc_definition(const char* text, const char* def, const char** begin, const char** end)
+{
+	*begin = *end = NULL;
+	//TP: the definition starts with "auto <name> "
+	const char* name_end = strchr(def+strlen("auto "),' ');
+	if(strncmp(def,"auto ",5) || !name_end) return;
+	const char* head = sprintf_intern("%.*s",(int)(name_end-def),def);
+	for(const char* p = strstr(text,head); p; p = strstr(p+1,head))
+	{
+		const char* d = def;
+		const char* t = p;
+		while(*d && *t)
+		{
+			if(isspace((unsigned char)*d)) { ++d; continue; }
+			if(isspace((unsigned char)*t)) { ++t; continue; }
+			if(*d != *t) break;
+			++d; ++t;
+		}
+		while(*d && isspace((unsigned char)*d)) ++d;
+		if(!*d) { *begin = p; *end = t; return; }
+	}
+}
+//TP: removes the cases of the lambda name (in sdefinitions) whose field the remaining calls can not be called with.
+//    case_fmt: the case of a field, with the field name twice. allowed_dfunc: the one definition in dfuncs_text that may refer to the lambda
+//    (the previous wrapper), NULL if none
+static int
+prune_unreachable_lambda_cases(char* sdefinitions, const char* name, const char* case_fmt, const char* allowed_dfunc,
+			       const ASTNode* kernel_body, const char* kernel_text, const char* dfuncs_text)
+{
+	int res = 0;
+	const string_vec field_names = get_field_enum_names();
+	char* start = strstr(sdefinitions,sprintf_intern("const auto %s __attribute__((unused)) = [&](",name));
+	if(!start) return res;
+	char* open = strchr(start,'{');
+	if(!open) return res;
+	int level = 0;
+	char* end = open;
+	for(; *end; ++end)
+	{
+		if(*end == '{') ++level;
+		if(*end == '}' && --level == 0) break;
+	}
+	if(!*end) return res;
+	const bool is_previous = !strcmp(name,"previous_base");
+	const char* wrapper = is_previous ? "previous_AC_MANGLED_NAME__Field" : NULL;
+	//TP: the lambda itself contains the name once. Any other use outside the kernel body is not analyzed, so nothing is removed then
+	const char* allowed_begin = NULL;
+	const char* allowed_end   = NULL;
+	if(allowed_dfunc) find_dfunc_definition(dfuncs_text,allowed_dfunc,&allowed_begin,&allowed_end);
+	if(allowed_dfunc && !allowed_begin && count_identifier_occurrences(dfuncs_text,name,NULL,NULL)) return res;
+	if(count_identifier_occurrences(dfuncs_text,name,allowed_begin,allowed_end) || count_identifier_occurrences(sdefinitions,name,start,end)) return res;
+	if(wrapper && (count_identifier_occurrences(dfuncs_text,wrapper,allowed_begin,allowed_end) || count_identifier_occurrences(sdefinitions,wrapper,NULL,NULL))) return res;
+	bool* fields = calloc(field_names.size+1,sizeof(bool));
+	int n_calls = 0;
+	const bool known = kernel_body && collect_stencil_call_fields(kernel_body,name,fields,field_names.size,&n_calls);
+	const int n_uses = count_identifier_occurrences(kernel_text,name,NULL,NULL) + (wrapper ? count_identifier_occurrences(kernel_text,wrapper,NULL,NULL) : 0);
+	if(known && n_calls == n_uses)
+	{
+		for(size_t f = 0; f < field_names.size; ++f)
+		{
+			if(fields[f]) continue;
+			const char* field = field_names.data[f];
+			const char* pattern = sprintf_intern(case_fmt,field,field);
+			char* p = strstr(open,pattern);
+			if(!p || p >= end) continue;
+			size_t n = strlen(pattern);
+			if(p[n] == '\n') ++n;
+			memmove(p,p+n,strlen(p+n)+1);
+			end -= n;
+			++res;
+		}
+	}
+	free(fields);
+	return res;
+}
 static int
 prune_unreachable_stencil_cases(char* sdefinitions, const ASTNode* kernel_body, const char* kernel_text, const char* dfuncs_text)
 {
 	int res = 0;
-	const string_vec field_names = get_field_enum_names();
 	for(size_t i = 0; i < num_symbols[0]; ++i)
 	{
 		if(symbol_table[i].tspecifier != STENCIL_STR) continue;
 		const char* name = symbol_table[i].identifier;
-		char* start = strstr(sdefinitions,sprintf_intern("const auto %s __attribute__((unused)) = [&](",name));
-		if(!start) continue;
-		char* open = strchr(start,'{');
-		if(!open) continue;
-		int level = 0;
-		char* end = open;
-		for(; *end; ++end)
+		res += prune_unreachable_lambda_cases(sdefinitions,name,sprintf_intern("case %%s: return f%%s_s%s;",name),NULL,kernel_body,kernel_text,dfuncs_text);
+	}
+	//TP: the cases of previous_base returning the preloaded previous values, e.g. fF_UX_prev that previous(F_DUST_VELOCITY[k].x) in a loop
+	//    can not return
+	res += prune_unreachable_lambda_cases(sdefinitions,"previous_base","case %s: { return f%s_prev; }",
+					      "auto previous_AC_MANGLED_NAME__Field __attribute__((unused)) =[&](const Field &s){ return previous_base(s); };",
+					      kernel_body,kernel_text,dfuncs_text);
+	return res;
+}
+
+//TP: folding of always-zero local variables in kernels, e.g. maxdiffus2*cdtv21 -> maxdiffus2 and dt1 = a + maxdiffus2 -> dt1 = a
+//    A local scalar is zero if every assignment to it in the kernel is a plain "=" of a zero literal or of another zero variable,
+//    and it is never written otherwise (compound assignment, address taken, member/element writes, passed as such to a call).
+//    zero*x is folded only if x is a literal, a zero variable or a real run-time parameter:
+//    such parameters (dconst, run_const, or with values overridden at compile time) are assumed to be finite:
+//    0*inf or 0*NaN would make the result NaN, also on the CPU.
+//    The sign of zero is not preserved (a + 0 -> a).
+static const char*
+zero_fold_core_text(const ASTNode* node)
+{
+	//TP: the text of the expression without whitespace, outer parentheses, unary signs and AcReal(...) casts
+	const char* str = combine_all_new(node);
+	char* s = strdup(str);
+	size_t n = 0;
+	for(const char* p = str; *p; ++p) if(!isspace((unsigned char)*p)) s[n++] = *p;
+	s[n] = '\0';
+	char* b = s;
+	bool changed = true;
+	while(changed)
+	{
+		changed = false;
+		size_t len = strlen(b);
+		if(*b == '-' || *b == '+') { ++b; changed = true; continue; }
+		const char* casts[] = {"AcReal(","real(","(AcReal)","(real)"};
+		for(size_t i = 0; i < sizeof(casts)/sizeof(casts[0]) && !changed; ++i)
 		{
-			if(*end == '{') ++level;
-			if(*end == '}' && --level == 0) break;
+			const size_t cl = strlen(casts[i]);
+			if(strncmp(b,casts[i],cl)) continue;
+			if(casts[i][0] == '(') { b += cl; changed = true; }
+			else if(len > cl && b[len-1] == ')') { b[len-1] = '\0'; b += cl; changed = true; }
 		}
-		if(!*end) continue;
-		//TP: the lambda itself contains the name once
-		if(count_identifier_occurrences(dfuncs_text,name,NULL,NULL) || count_identifier_occurrences(sdefinitions,name,start,end)) continue;
-		bool* fields = calloc(field_names.size+1,sizeof(bool));
-		int n_calls = 0;
-		const bool known = kernel_body && collect_stencil_call_fields(kernel_body,name,fields,field_names.size,&n_calls);
-		if(known && n_calls == count_identifier_occurrences(kernel_text,name,NULL,NULL))
+		if(changed) continue;
+		if(len >= 2 && b[0] == '(' && b[len-1] == ')')
 		{
-			for(size_t f = 0; f < field_names.size; ++f)
+			//TP: only if the parentheses match each other
+			int level = 0;
+			bool outer = true;
+			for(size_t i = 0; i < len-1; ++i)
 			{
-				if(fields[f]) continue;
-				const char* field = field_names.data[f];
-				const char* pattern = sprintf_intern("case %s: return f%s_s%s;",field,field,name);
-				char* p = strstr(open,pattern);
-				if(!p || p >= end) continue;
-				size_t n = strlen(pattern);
-				if(p[n] == '\n') ++n;
-				memmove(p,p+n,strlen(p+n)+1);
-				end -= n;
-				++res;
+				if(b[i] == '(') ++level;
+				if(b[i] == ')') --level;
+				if(level == 0) { outer = false; break; }
+			}
+			if(outer) { b[len-1] = '\0'; ++b; changed = true; }
+		}
+	}
+	const char* res = intern(b);
+	free(s);
+	return res;
+}
+static bool
+is_zero_literal_text(const char* s)
+{
+	if(!*s || !(isdigit((unsigned char)*s) || *s == '.')) return false;
+	char* end = NULL;
+	const double val = strtod(s,&end);
+	if(end == s) return false;
+	while(*end == 'f' || *end == 'F' || *end == 'l' || *end == 'L') ++end;
+	return *end == '\0' && val == 0.0;
+}
+static bool
+zero_fold_is_zero(const ASTNode* node, const string_vec* zero_vars)
+{
+	const char* s = zero_fold_core_text(node);
+	return is_zero_literal_text(s) || str_vec_contains(*zero_vars,s);
+}
+static bool
+zero_fold_is_finite(const ASTNode* node, const string_vec* zero_vars)
+{
+	const char* s = zero_fold_core_text(node);
+	if(is_zero_literal_text(s) || str_vec_contains(*zero_vars,s)) return true;
+	char* end = NULL;
+	strtod(s,&end);
+	if(end != s && *end == '\0') return true;
+	const Symbol* sym = get_symbol(NODE_VARIABLE_ID,s,NULL);
+	return sym && (sym->tspecifier == REAL_STR || sym->tspecifier == INT_STR || sym->tspecifier == FLOAT_STR)
+		   && (str_vec_contains(sym->tqualifiers,DCONST_STR) || str_vec_contains(sym->tqualifiers,RUN_CONST_STR)
+		       || str_vec_contains(sym->tqualifiers,OVERRIDE_STR));
+}
+static bool
+zero_fold_simple_lhs(const ASTNode* lhs, const char** name)
+{
+	if(get_node(NODE_STRUCT_EXPRESSION | NODE_ARRAY_ACCESS,lhs)) return false;
+	const ASTNode* id = get_node_by_token(IDENTIFIER,lhs);
+	if(!id || !id->buffer) return false;
+	const ASTNode* tspec = get_node(NODE_TSPEC,lhs);
+	if(tspec)
+	{
+		const char* t = zero_fold_core_text(tspec);
+		if(strcmp(t,"real") && strcmp(t,"AcReal") && strcmp(t,"int") && strcmp(t,"float") && strcmp(t,"auto") && strcmp(t,"constAcReal") && strcmp(t,"constreal")) return false;
+	}
+	*name = intern(id->buffer);
+	return true;
+}
+static void
+zero_fold_collect(const ASTNode* node, const string_vec* zero_vars, string_vec* assigned, string_vec* bad)
+{
+	if(node->lhs) zero_fold_collect(node->lhs,zero_vars,assigned,bad);
+	if(node->rhs) zero_fold_collect(node->rhs,zero_vars,assigned,bad);
+	if((node->type & NODE_ASSIGNMENT) && node->lhs)
+	{
+		const char* name = NULL;
+		const bool simple = zero_fold_simple_lhs(node->lhs,&name);
+		const ASTNode* id = get_node_by_token(IDENTIFIER,node->lhs);
+		if(!simple)
+		{
+			if(id && id->buffer) push(bad,intern(id->buffer));
+			//TP: the base of a member/element write
+			const ASTNode* base = node->lhs;
+			while(base->lhs) base = base->lhs;
+			if(base->token == IDENTIFIER && base->buffer) push(bad,intern(base->buffer));
+			return;
+		}
+		const ASTNode* body = node->rhs;
+		const char* op = (body && body->lhs && body->lhs->buffer) ? body->lhs->buffer : NULL;
+		node_vec values = (body && body->rhs) ? get_nodes_in_list(body->rhs) : (node_vec)VEC_INITIALIZER;
+		const bool zero = op && !strcmp(op,"=") && values.size == 1 && zero_fold_is_zero(values.data[0],zero_vars);
+		free_node_vec(&values);
+		if(zero) push(assigned,name);
+		else push(bad,name);
+		return;
+	}
+	if(node->token == UNARY_OP && node->buffer && !strcmp(node->buffer,"&") && node->parent && node->parent->rhs)
+	{
+		const ASTNode* id = get_node_by_token(IDENTIFIER,node->parent->rhs);
+		if(id && id->buffer) push(bad,intern(id->buffer));
+	}
+	if((node->type & NODE_FUNCTION_CALL) && node->lhs && node->rhs)
+	{
+		//TP: a bare variable as an argument of a call that might write to it
+		const ASTNode* callee = get_node_by_token(IDENTIFIER,node->lhs);
+		const char* pure[] = {"max","min","sqrt","abs","fabs","exp","log","pow","sin","cos","tan","real","AcReal","float","int","sum","fmax","fmin","tanh","sign"};
+		bool is_pure = false;
+		for(size_t i = 0; callee && callee->buffer && i < sizeof(pure)/sizeof(pure[0]); ++i) is_pure |= !strcmp(callee->buffer,pure[i]);
+		if(!is_pure)
+		{
+			node_vec args = get_nodes_in_list(node->rhs);
+			for(size_t i = 0; i < args.size; ++i)
+			{
+				const ASTNode* id = get_node_by_token(IDENTIFIER,args.data[i]);
+				if(id && id->buffer && zero_fold_core_text(args.data[i]) == intern(id->buffer)) push(bad,intern(id->buffer));
+			}
+			free_node_vec(&args);
+		}
+	}
+}
+static bool
+zero_fold_is_global(const char* name)
+{
+	const Symbol* sym = get_symbol(NODE_VARIABLE_ID,name,NULL);
+	return sym && (str_vec_contains(sym->tqualifiers,DCONST_STR) || str_vec_contains(sym->tqualifiers,RUN_CONST_STR)
+		       || str_vec_contains(sym->tqualifiers,OUTPUT_STR) || str_vec_contains(sym->tqualifiers,GLOBAL_MEM_STR)
+		       || str_vec_contains(sym->tqualifiers,CONST_STR) || sym->tspecifier == FIELD_STR);
+}
+static int
+zero_fold_expressions(ASTNode* node, const string_vec* zero_vars)
+{
+	int res = 0;
+	if(node->lhs) res += zero_fold_expressions(node->lhs,zero_vars);
+	if(node->rhs) res += zero_fold_expressions(node->rhs,zero_vars);
+	if(!(node->type & NODE_BINARY_EXPRESSION) || !node->lhs || !node->rhs || !node->rhs->lhs || !node->rhs->rhs) return res;
+	if(node->prefix || node->postfix || node->infix || !node->parent) return res;
+	const char* op = node->rhs->lhs->buffer;
+	if(!op) return res;
+	ASTNode* a = node->lhs;
+	ASTNode* b = node->rhs->rhs;
+	ASTNode* replacement = NULL;
+	if(!strcmp(op,"*"))
+	{
+		if(zero_fold_is_zero(a,zero_vars) && zero_fold_is_finite(b,zero_vars)) replacement = a;
+		else if(zero_fold_is_zero(b,zero_vars) && zero_fold_is_finite(a,zero_vars)) replacement = b;
+	}
+	else if(!strcmp(op,"+"))
+	{
+		if(zero_fold_is_zero(b,zero_vars)) replacement = a;
+		else if(zero_fold_is_zero(a,zero_vars)) replacement = b;
+	}
+	else if(!strcmp(op,"-"))
+	{
+		if(zero_fold_is_zero(b,zero_vars)) replacement = a;
+	}
+	if(!replacement) return res;
+	replace_node(node,replacement);
+	return res+1;
+}
+static int
+fold_zero_locals_in_kernel(ASTNode* kernel_body)
+{
+	int res = 0;
+	string_vec zero_vars = VEC_INITIALIZER;
+	while(true)
+	{
+		string_vec assigned = VEC_INITIALIZER;
+		string_vec bad = VEC_INITIALIZER;
+		zero_fold_collect(kernel_body,&zero_vars,&assigned,&bad);
+		string_vec new_zero_vars = VEC_INITIALIZER;
+		for(size_t i = 0; i < assigned.size; ++i)
+			if(!str_vec_contains(bad,assigned.data[i]) && !str_vec_contains(new_zero_vars,assigned.data[i]) && !zero_fold_is_global(assigned.data[i]))
+				push(&new_zero_vars,assigned.data[i]);
+		free_str_vec(&assigned);
+		free_str_vec(&bad);
+		const int folded = zero_fold_expressions(kernel_body,&new_zero_vars);
+		const bool same = new_zero_vars.size == zero_vars.size;
+		free_str_vec(&zero_vars);
+		zero_vars = new_zero_vars;
+		res += folded;
+		if(!folded && same) break;
+	}
+	free_str_vec(&zero_vars);
+	return res;
+}
+static int
+fold_zero_locals(ASTNode* node)
+{
+	if(node->type & NODE_KFUNCTION) return node->rhs ? fold_zero_locals_in_kernel(node->rhs) : 0;
+	int res = 0;
+	if(node->lhs) res += fold_zero_locals(node->lhs);
+	if(node->rhs) res += fold_zero_locals(node->rhs);
+	return res;
+}
+
+//TP: sinking of accumulators towards their use to shorten their lifetimes (register pressure), e.g. the CFL accumulators
+//    maxadvec, maxdiffus, ... which are initialized at the start of the RHS kernel, updated as the physics goes along
+//    and used only at the end to compute dt1_max.
+//    Works on the top-level statements of each kernel: the initialization and the top-level updates of an accumulator,
+//    together with temporaries used only by them, are moved as a block (in their original order, so the result is bitwise the same)
+//    to just before the first statement that uses the accumulator and can not be moved (e.g. a loop that also updates it, or its final use).
+//    A move is legal if no statement moved over writes something the block reads or reads/writes something the block writes.
+//    A move is done only if it is proven to be beneficial at the granularity of top-level statements:
+//    the live register units (sum over live local variables of the size of their type) are not higher at any statement
+//    and lower at some. Variables of unknown type whose lifetimes would get longer block the move.
+typedef struct
+{
+	ASTNode* node;
+	string_vec reads;
+	string_vec writes;
+	const char* kill;    //variable defined (fully overwritten before being read) by the statement, NULL if none
+	bool movable;        //a plain assignment to a local scalar variable without side effects
+	const char* target;  //the variable assigned by a movable statement
+	int_vec read_locals; //indices of the locals read, in sink_locals
+	int kill_local;      //index of kill in sink_locals, -1 if none or not a local
+} sink_stmt;
+typedef struct
+{
+	string_vec names;
+	int_vec    units; //-1 if unknown
+} sink_locals;
+
+static void
+sink_collect_identifiers(const char* text, string_vec* dst)
+{
+	const char* p = text;
+	while(*p)
+	{
+		if(*p == '"')
+		{
+			++p;
+			while(*p && *p != '"') { if(*p == '\\' && p[1]) ++p; ++p; }
+			if(*p) ++p;
+			continue;
+		}
+		if(isalpha((unsigned char)*p) || *p == '_')
+		{
+			const char* start = p;
+			while(isalnum((unsigned char)*p) || *p == '_') ++p;
+			const char* prev = start;
+			while(prev > text && isspace((unsigned char)prev[-1])) --prev;
+			const bool member = prev > text && (prev[-1] == '.' || (prev[-1] == '>' && prev-1 > text && prev[-2] == '-'));
+			if(!member)
+			{
+				char* tmp = strndup(start,p-start);
+				const char* id = intern(tmp);
+				free(tmp);
+				if(!str_vec_contains(*dst,id)) push(dst,id);
+			}
+			continue;
+		}
+		if(isdigit((unsigned char)*p))
+		{
+			while(isalnum((unsigned char)*p) || *p == '.' || *p == '_') ++p;
+			continue;
+		}
+		++p;
+	}
+}
+static char*
+sink_node_text(const ASTNode* node)
+{
+	char* text = NULL;
+	size_t size = 0;
+	FILE* fp = open_memstream(&text,&size);
+	print_node_text(fp,node);
+	fclose(fp);
+	return text;
+}
+static bool
+sink_text_has_code(const char* s)
+{
+	//TP: a statement separator or an assignment outside comments, e.g. code that another pass put into a prefix as text.
+	//    Decorations like casts, member access, AC_READ_ONLY_LOAD( and comments are not code in this sense
+	if(!s) return false;
+	bool has_identifier = false;
+	bool has_separator  = false;
+	for(const char* p = s; *p; ++p)
+	{
+		if(isalnum((unsigned char)*p) || *p == '_') has_identifier = true;
+		if(p[0] == '/' && p[1] == '*')
+		{
+			const char* end = strstr(p+2,"*/");
+			if(!end) return true;
+			p = end+1;
+			continue;
+		}
+		if(p[0] == '/' && p[1] == '/')
+		{
+			while(*p && *p != '\n') ++p;
+			if(!*p) break;
+			continue;
+		}
+		if(*p == ';') has_separator = true;
+		if(*p == '=')
+		{
+			const bool comparison = (p > s && strchr("=!<>",p[-1])) || p[1] == '=';
+			if(!comparison) has_separator = true;
+			if(p[1] == '=') ++p;
+		}
+	}
+	//TP: a lone statement terminator ";" or the "=" of a declaration initializer are not code
+	return has_identifier && has_separator;
+}
+static bool
+sink_has_text_outside_ast(const ASTNode* node)
+{
+	//TP: code that other passes put into prefixes/postfixes as text: the statements in it are not visible in the AST
+	if(sink_text_has_code(node->prefix))  return true;
+	if(sink_text_has_code(node->postfix)) return true;
+	if(sink_text_has_code(node->infix)) return true;
+	if(node->lhs && sink_has_text_outside_ast(node->lhs)) return true;
+	if(node->rhs && sink_has_text_outside_ast(node->rhs)) return true;
+	return false;
+}
+static void
+sink_collect_writes(const ASTNode* node, string_vec* dst)
+{
+	if(node->lhs) sink_collect_writes(node->lhs,dst);
+	if(node->rhs) sink_collect_writes(node->rhs,dst);
+	if((node->type & NODE_ASSIGNMENT) && node->lhs)
+	{
+		const ASTNode* base = node->lhs;
+		const ASTNode* id = get_node_by_token(IDENTIFIER,base);
+		if(id && id->buffer && !str_vec_contains(*dst,intern(id->buffer))) push(dst,intern(id->buffer));
+		while(base->lhs) base = base->lhs;
+		if(base->token == IDENTIFIER && base->buffer && !str_vec_contains(*dst,intern(base->buffer))) push(dst,intern(base->buffer));
+	}
+	if(node->token == UNARY_OP && node->buffer && !strcmp(node->buffer,"&") && node->parent && node->parent->rhs)
+	{
+		const ASTNode* id = get_node_by_token(IDENTIFIER,node->parent->rhs);
+		if(id && id->buffer && !str_vec_contains(*dst,intern(id->buffer))) push(dst,intern(id->buffer));
+	}
+	//TP: declarations can carry their initializer as text
+	if(node->type & NODE_DECLARATION)
+	{
+		const ASTNode* id = get_node_by_token(IDENTIFIER,node);
+		if(id && id->buffer && !str_vec_contains(*dst,intern(id->buffer))) push(dst,intern(id->buffer));
+	}
+}
+static int sink_type_units(const char* type);
+static bool
+sink_is_pure_call_name(const char* name)
+{
+	//TP: previous() reads memory: statements with it read AC_SINK_MEMORY (see sink_analyze_statement)
+	const char* pure[] = {"max","min","sqrt","abs","fabs","exp","log","pow","sin","cos","tan","tanh","real","AcReal","float","int",
+			      "sum","fmax","fmin","sign","dot","cross","norm","len","sqr","square","fabsf","sqrtf","previous","previous_base"};
+	char* base = strdup(name);
+	char* mangled = strstr(base,"_AC_MANGLED_NAME_");
+	if(mangled) *mangled = '\0';
+	bool res = false;
+	for(size_t i = 0; i < sizeof(pure)/sizeof(pure[0]); ++i) res |= !strcmp(base,pure[i]);
+	free(base);
+	return res;
+}
+static bool
+sink_calls_are_pure(const ASTNode* node)
+{
+	if((node->type & NODE_FUNCTION_CALL) && node->lhs && node->token != CAST)
+	{
+		const ASTNode* callee = get_node_by_token(IDENTIFIER,node->lhs);
+		//TP: casts e.g. AcReal(0.) have a type as the callee
+		const bool cast = !callee && sink_type_units(combine_all_new(node->lhs)) > 0;
+		if(!cast && (!callee || !callee->buffer || !sink_is_pure_call_name(callee->buffer))) return false;
+	}
+	if(node->lhs && !sink_calls_are_pure(node->lhs)) return false;
+	if(node->rhs && !sink_calls_are_pure(node->rhs)) return false;
+	return true;
+}
+//TP: the base name of a call, without the overload mangling
+static const char*
+sink_call_base_name(const char* name)
+{
+	const char* mangled = strstr(name,"_AC_MANGLED_NAME_");
+	return mangled ? sprintf_intern("%.*s",(int)(mangled-name),name) : intern(name);
+}
+static bool
+sink_reads_previous(const ASTNode* node)
+{
+	if((node->type & NODE_FUNCTION_CALL) && node->lhs)
+	{
+		const ASTNode* callee = get_node_by_token(IDENTIFIER,node->lhs);
+		if(callee && callee->buffer)
+		{
+			const char* base = sink_call_base_name(callee->buffer);
+			if(!strcmp(base,"previous") || !strcmp(base,"previous_base")) return true;
+		}
+	}
+	return (node->lhs && sink_reads_previous(node->lhs)) || (node->rhs && sink_reads_previous(node->rhs));
+}
+static bool sink_may_write_memory(const ASTNode* node);
+const ASTNode* get_dfunc(const char* name);
+static void
+sink_collect_declared_names(const ASTNode* node, string_vec* dst)
+{
+	if(node->lhs) sink_collect_declared_names(node->lhs,dst);
+	if(node->rhs) sink_collect_declared_names(node->rhs,dst);
+	if(!(node->type & NODE_DECLARATION)) return;
+	const ASTNode* id = get_node_by_token(IDENTIFIER,node);
+	if(id && id->buffer && !str_vec_contains(*dst,intern(id->buffer))) push(dst,intern(id->buffer));
+}
+static bool
+sink_assigns_undeclared(const ASTNode* node, const string_vec* declared)
+{
+	if(node->type & NODE_ASSIGNMENT && node->lhs)
+	{
+		const ASTNode* id = get_node_by_token(IDENTIFIER,node->lhs);
+		if(!id || !id->buffer || !str_vec_contains(*declared,intern(id->buffer))) return true;
+	}
+	return (node->lhs && sink_assigns_undeclared(node->lhs,declared)) || (node->rhs && sink_assigns_undeclared(node->rhs,declared));
+}
+//TP: whether a device function may write memory: it calls something that may, or assigns to something not declared in it
+//    (its parameters and locals). Cached; a function on the current call chain (recursion) is assumed to write
+static bool
+sink_dfunc_may_write(const char* name)
+{
+	static string_vec known = VEC_INITIALIZER;
+	static int_vec    known_res = VEC_INITIALIZER;
+	static string_vec in_progress = VEC_INITIALIZER;
+	const int index = str_vec_get_index(known,name);
+	if(index >= 0) return known_res.data[index];
+	if(str_vec_contains(in_progress,name)) return true;
+	const ASTNode* def = get_dfunc(name);
+	if(!def) return true;
+	push(&in_progress,name);
+	string_vec declared = VEC_INITIALIZER;
+	sink_collect_declared_names(def,&declared);
+	const bool res = sink_assigns_undeclared(def,&declared) || (def->rhs && sink_may_write_memory(def->rhs));
+	free_str_vec(&declared);
+	in_progress.size--;
+	push(&known,name);
+	push_int(&known_res,res);
+	return res;
+}
+//TP: whether a call in node may write memory (the output buffers previous() reads): writes, reductions, atomics,
+//    and calls of functions that are not known to only read
+static bool
+sink_may_write_memory(const ASTNode* node)
+{
+	if((node->type & NODE_FUNCTION_CALL) && node->lhs && node->token != CAST)
+	{
+		const ASTNode* callee = get_node_by_token(IDENTIFIER,node->lhs);
+		const bool cast = !callee && sink_type_units(combine_all_new(node->lhs)) > 0;
+		if(!cast)
+		{
+			if(!callee || !callee->buffer) return true;
+			const char* base = sink_call_base_name(callee->buffer);
+			if(strstr(base,"write") || strstr(base,"reduce") || strstr(base,"atomic")) return true;
+			if(!sink_is_pure_call_name(callee->buffer) && strcmp(base,"value"))
+			{
+				const Symbol* sym = get_symbol(NODE_VARIABLE_ID | NODE_FUNCTION_ID,callee->buffer,NULL);
+				const bool read_only = sym && (sym->tspecifier == STENCIL_STR || str_vec_contains(sym->tqualifiers,INTRINSIC_STR));
+				if(!read_only && sink_dfunc_may_write(intern(callee->buffer))) return true;
 			}
 		}
-		free(fields);
 	}
+	return (node->lhs && sink_may_write_memory(node->lhs)) || (node->rhs && sink_may_write_memory(node->rhs));
+}
+static int
+sink_count_nodes(const ASTNode* node, const NodeType type)
+{
+	int res = (node->type & type) ? 1 : 0;
+	if(node->lhs) res += sink_count_nodes(node->lhs,type);
+	if(node->rhs) res += sink_count_nodes(node->rhs,type);
+	return res;
+}
+//TP: a whole local variable, possibly declared here with a type of known size (vectors and const references included)
+static bool
+sink_simple_lhs(const ASTNode* lhs, const char** name)
+{
+	if(get_node(NODE_STRUCT_EXPRESSION | NODE_ARRAY_ACCESS,lhs)) return false;
+	const ASTNode* id = get_node_by_token(IDENTIFIER,lhs);
+	if(!id || !id->buffer) return false;
+	const ASTNode* tspec = get_node(NODE_TSPEC,lhs);
+	if(tspec && sink_type_units(combine_all_new(tspec)) <= 0) return false;
+	*name = intern(id->buffer);
+	return true;
+}
+static sink_stmt
+sink_analyze_statement(ASTNode* stmt)
+{
+	sink_stmt res = {.node = stmt, .reads = VEC_INITIALIZER, .writes = VEC_INITIALIZER, .kill = NULL, .movable = false, .target = NULL, .read_locals = VEC_INITIALIZER, .kill_local = -1};
+	char* text = sink_node_text(stmt);
+	const bool hidden_code = sink_has_text_outside_ast(stmt);
+	sink_collect_writes(stmt,&res.writes);
+	const ASTNode* assignment = get_node(NODE_ASSIGNMENT,stmt);
+	string_vec all_ids = VEC_INITIALIZER;
+	sink_collect_identifiers(text,&all_ids);
+	const bool control = str_vec_contains(all_ids,intern("return")) || str_vec_contains(all_ids,intern("for")) || str_vec_contains(all_ids,intern("while"))
+			  || str_vec_contains(all_ids,intern("break")) || str_vec_contains(all_ids,intern("continue")) || str_vec_contains(all_ids,intern("goto"));
+	free_str_vec(&all_ids);
+	const bool single_assignment = assignment && sink_count_nodes(stmt,NODE_ASSIGNMENT) == 1
+				       && !get_node(NODE_BEGIN_SCOPE | NODE_IF | NODE_FUNCTION,stmt) && !control;
+	const char* simple_lhs = NULL;
+	if(single_assignment && !hidden_code && sink_simple_lhs(assignment->lhs,&simple_lhs) && assignment->rhs && assignment->rhs->rhs)
+	{
+		const ASTNode* body = assignment->rhs;
+		const char* op = body->lhs && body->lhs->buffer ? body->lhs->buffer : NULL;
+		node_vec values = get_nodes_in_list(body->rhs);
+		const bool pure = values.size == 1 && sink_calls_are_pure(body->rhs) && !get_node(NODE_ARRAY_INITIALIZER,body->rhs);
+		free_node_vec(&values);
+		if(op && pure && (!strcmp(op,"=") || !strcmp(op,"+=") || !strcmp(op,"-=") || !strcmp(op,"*=")))
+		{
+			char* rhs_text = sink_node_text(body->rhs);
+			sink_collect_identifiers(rhs_text,&res.reads);
+			free(rhs_text);
+			if(strcmp(op,"=")) push(&res.reads,simple_lhs);
+			else if(!str_vec_contains(res.reads,simple_lhs)) res.kill = simple_lhs;
+			if(sink_reads_previous(body->rhs)) push(&res.reads,intern("AC_SINK_MEMORY"));
+			res.movable = true;
+			res.target  = simple_lhs;
+			free(text);
+			return res;
+		}
+	}
+	sink_collect_identifiers(text,&res.reads);
+	if(hidden_code)
+	{
+		//TP: treat everything in it as both read and written
+		for(size_t i = 0; i < res.reads.size; ++i) if(!str_vec_contains(res.writes,res.reads.data[i])) push(&res.writes,res.reads.data[i]);
+	}
+	if(hidden_code || sink_may_write_memory(stmt)) push(&res.writes,intern("AC_SINK_MEMORY"));
+	//TP: a declaration without initialization: the value before it is dead
+	if(!assignment && get_node(NODE_DECLARATION,stmt) && get_node(NODE_TSPEC,stmt) && !get_node(NODE_FUNCTION_CALL | NODE_BEGIN_SCOPE,stmt))
+	{
+		const ASTNode* id = get_node_by_token(IDENTIFIER,get_node(NODE_DECLARATION,stmt));
+		if(id && id->buffer)
+		{
+			//TP: neither a read nor a write: statements are only moved later, never before their declaration
+			const char* name = intern(id->buffer);
+			res.kill = name;
+			string_vec reads = VEC_INITIALIZER, writes = VEC_INITIALIZER;
+			for(size_t i = 0; i < res.reads.size; ++i)  if(res.reads.data[i]  != name) push(&reads,res.reads.data[i]);
+			for(size_t i = 0; i < res.writes.size; ++i) if(res.writes.data[i] != name) push(&writes,res.writes.data[i]);
+			free_str_vec(&res.reads); free_str_vec(&res.writes);
+			res.reads = reads; res.writes = writes;
+		}
+	}
+	free(text);
+	return res;
+}
+static int
+sink_type_units(const char* type)
+{
+	const int r = AC_DOUBLE_PRECISION ? 2 : 1;
+	if(!type) return -1;
+	if(strstr(type,"Matrix")) return 9*r;
+	if(strstr(type,"AcReal3") || strstr(type,"real3")) return 3*r;
+	if(strstr(type,"AcReal4") || strstr(type,"real4")) return 4*r;
+	if(strstr(type,"AcReal2") || strstr(type,"real2")) return 2*r;
+	if(strstr(type,"int3")) return 3;
+	if(strstr(type,"AcReal") || strstr(type,"real")) return r;
+	if(strstr(type,"float")) return 1;
+	if(strstr(type,"double")) return 2;
+	if(strstr(type,"int") || strstr(type,"bool") || strstr(type,"size_t")) return 1;
+	return -1;
+}
+static void
+sink_collect_declarations(const ASTNode* node, sink_locals* locals)
+{
+	if(node->lhs) sink_collect_declarations(node->lhs,locals);
+	if(node->rhs) sink_collect_declarations(node->rhs,locals);
+	//TP: also the declarations with initialization whose left side is not a declaration node (e.g. the ones of inlined functions)
+	const bool typed_assignment = (node->type & NODE_ASSIGNMENT) && node->lhs && !(node->lhs->type & NODE_DECLARATION) && get_node(NODE_TSPEC,node->lhs);
+	if(!(node->type & NODE_DECLARATION) && !typed_assignment) return;
+	if(typed_assignment) node = node->lhs;
+	const ASTNode* tspec = get_node(NODE_TSPEC,node);
+	const ASTNode* id = get_node_by_token(IDENTIFIER,node);
+	//TP: implicit declarations (x = expr in the DSL) have no type specifier, but the inferred type of the declaration
+	const char* type = tspec ? combine_all_new(tspec) : node->expr_type;
+	if(!type || !id || !id->buffer) return;
+	const char* name = intern(id->buffer);
+	const int units = sink_type_units(type);
+	const int index = str_vec_get_index(locals->names,name);
+	if(index >= 0)
+	{
+		//TP: same name declared with different types in different scopes
+		if(locals->units.data[index] != units) locals->units.data[index] = -1;
+		return;
+	}
+	push(&locals->names,name);
+	push_int(&locals->units,units);
+}
+static bool
+sink_reads(const sink_stmt* s, const char* v)  { return str_vec_contains(s->reads,v); }
+static bool
+sink_touches(const sink_stmt* s, const char* v){ return str_vec_contains(s->reads,v) || str_vec_contains(s->writes,v); }
+//TP: live_in[i] for v over the statements in the order given by order[0..n)
+static void
+sink_liveness(const sink_stmt* stmts, const int* order, const int n, const char* v, bool* live_in)
+{
+	bool live = false;
+	for(int i = n-1; i >= 0; --i)
+	{
+		const sink_stmt* s = &stmts[order[i]];
+		if(sink_reads(s,v)) live = true;
+		else if(s->kill == v) live = false;
+		live_in[i] = live;
+	}
+}
+//TP: whether moving the statements in group (sorted, original indices) to just before position t of the current order is legal and beneficial
+//TP: old_total[p]: the live register units before statement p of the current order (p == n: end), old_max: their maximum
+static bool
+sink_try_move(sink_stmt* stmts, const int n, const bool* in_group, const int t, const sink_locals* locals, const string_vec* assigned_vars, int* new_order,
+	      const long* old_total, const long old_max)
+{
+	//legality
+	for(int i = 0; i < t; ++i)
+	{
+		if(!in_group[i]) continue;
+		const sink_stmt* g = &stmts[i];
+		for(int j = i+1; j < t; ++j)
+		{
+			if(in_group[j]) continue;
+			const sink_stmt* x = &stmts[j];
+			for(size_t k = 0; k < g->reads.size; ++k)  if(str_vec_contains(x->writes,g->reads.data[k])) return false;
+			for(size_t k = 0; k < g->writes.size; ++k) if(sink_touches(x,g->writes.data[k])) return false;
+		}
+	}
+	//new order: group members moved to just before t
+	int m = 0;
+	for(int i = 0; i < t; ++i) if(!in_group[i]) new_order[m++] = i;
+	const int block_start = m;
+	for(int i = 0; i < t; ++i) if(in_group[i]) new_order[m++] = i;
+	const int block_end = m;
+	for(int i = t; i < n; ++i) new_order[m++] = i;
+	int* old_order = malloc(sizeof(int)*(n+1));
+	for(int i = 0; i < n; ++i) old_order[i] = i;
+	int* new_pos = malloc(sizeof(int)*(n+1));
+	for(int i = 0; i < n; ++i) new_pos[new_order[i]] = i;
+	//affected local variables: those touched by the group
+	string_vec affected = VEC_INITIALIZER;
+	for(int i = 0; i < t; ++i)
+	{
+		if(!in_group[i]) continue;
+		const sink_stmt* g = &stmts[i];
+		for(size_t k = 0; k < g->reads.size; ++k)  if(str_vec_contains(*assigned_vars,g->reads.data[k]) && !str_vec_contains(affected,g->reads.data[k])) push(&affected,g->reads.data[k]);
+		for(size_t k = 0; k < g->writes.size; ++k) if(str_vec_contains(*assigned_vars,g->writes.data[k]) && !str_vec_contains(affected,g->writes.data[k])) push(&affected,g->writes.data[k]);
+	}
+	//delta[p] for the points of the new order: before each statement (p < n) and the end (p == n)
+	long* delta = calloc(n+1,sizeof(long));
+	bool* old_live = malloc(sizeof(bool)*(n+1));
+	bool* new_live = malloc(sizeof(bool)*(n+1));
+	bool ok = true;
+	for(size_t a = 0; a < affected.size && ok; ++a)
+	{
+		const char* v = affected.data[a];
+		const int index = str_vec_get_index(locals->names,v);
+		const int units = index >= 0 ? locals->units.data[index] : -1;
+		sink_liveness(stmts,old_order,n,v,old_live);
+		sink_liveness(stmts,new_order,n,v,new_live);
+		old_live[n] = new_live[n] = false;
+		for(int p = 0; p < n; ++p)
+		{
+			//TP: the corresponding point of the old order: before the same statement, or before t for the points inside the moved block
+			const int old_p = (p >= block_start && p < block_end) ? t : new_order[p];
+			const int diff = (int)new_live[p] - (int)(old_p < n ? old_live[old_p] : false);
+			if(diff > 0 && units < 0) { ok = false; break; }
+			if(units > 0) delta[p] += diff*units;
+		}
+	}
+	//TP: outside the moved block the pressure must not increase anywhere; inside it (temporaries of the block are live there)
+	//    it must not exceed the old maximum, so the peak does not increase. And it has to decrease somewhere
+	bool better = false;
+	for(int p = 0; p < n && ok; ++p)
+	{
+		const bool in_block = p >= block_start && p < block_end;
+		if(in_block)
+		{
+			const long total = (t < n ? old_total[t] : 0) + delta[p];
+			if(total > old_max) ok = false;
+			continue;
+		}
+		if(delta[p] > 0) ok = false;
+		if(delta[p] < 0) better = true;
+	}
+	free(delta); free(old_live); free(new_live); free(old_order); free(new_pos);
+	free_str_vec(&affected);
+	return ok && better;
+}
+//TP: the statement list a statement only wraps (e.g. the statements of an inlined function), NULL if it is not such a wrapper:
+//    a chain of single-child nodes without scopes or code in their texts (comments are fine) ending at a statement list
+static ASTNode*
+sink_wrapped_list(ASTNode* stmt)
+{
+	for(ASTNode* n = stmt; n; n = n->lhs ? n->lhs : n->rhs)
+	{
+		if(n->type & NODE_STATEMENT_LIST_HEAD) return n == stmt ? NULL : n;
+		if(n->type != NODE_UNKNOWN) return NULL;
+		if(n->lhs && n->rhs) return NULL;
+		if(sink_text_has_code(n->prefix) || sink_text_has_code(n->postfix) || sink_text_has_code(n->infix)) return NULL;
+	}
+	return NULL;
+}
+static void
+sink_collect_slots(ASTNode* list, node_vec* parents, int_vec* sides)
+{
+	if(list->lhs)
+	{
+		ASTNode* wrapped = (list->lhs->type & NODE_STATEMENT_LIST_HEAD) ? list->lhs : sink_wrapped_list(list->lhs);
+		if(wrapped) sink_collect_slots(wrapped,parents,sides);
+		else { push_node(parents,list); push_int(sides,0); }
+	}
+	if(list->rhs)
+	{
+		ASTNode* wrapped = (list->rhs->type & NODE_STATEMENT_LIST_HEAD) ? list->rhs : sink_wrapped_list(list->rhs);
+		if(wrapped) sink_collect_slots(wrapped,parents,sides);
+		else { push_node(parents,list); push_int(sides,1); }
+	}
+}
+static ASTNode*
+sink_slot_statement(const node_vec* parents, const int_vec* sides, const size_t i)
+{
+	ASTNode* p = (ASTNode*)parents->data[i];
+	return sides->data[i] ? p->rhs : p->lhs;
+}
+//TP: the group for target t: the statements touching a before t, and the definitions of temporaries used only by the group
+static void
+sink_build_group(const sink_stmt* stmts, const int n, const char* a, const int t, const string_vec* assigned_vars, bool* in_group)
+{
+	for(int i = 0; i < n; ++i) in_group[i] = (i < t) && sink_touches(&stmts[i],a);
+	bool changed = true;
+	while(changed)
+	{
+		changed = false;
+		string_vec operands = VEC_INITIALIZER;
+		for(int i = 0; i < t; ++i)
+		{
+			if(!in_group[i]) continue;
+			for(size_t k = 0; k < stmts[i].reads.size; ++k)
+			{
+				const char* v = stmts[i].reads.data[k];
+				if(v != a && str_vec_contains(*assigned_vars,v) && !str_vec_contains(operands,v)) push(&operands,v);
+			}
+		}
+		for(size_t k = 0; k < operands.size; ++k)
+		{
+			const char* v = operands.data[k];
+			bool all_ok = true;
+			bool any_def = false;
+			for(int j = 0; j < n && all_ok; ++j)
+			{
+				if(!sink_touches(&stmts[j],v) || in_group[j]) continue;
+				if(j < t && stmts[j].movable && stmts[j].target == v) { any_def = true; continue; }
+				all_ok = false;
+			}
+			if(!all_ok || !any_def) continue;
+			for(int j = 0; j < t; ++j)
+				if(!in_group[j] && sink_touches(&stmts[j],v)) { in_group[j] = true; changed = true; }
+		}
+		free_str_vec(&operands);
+	}
+}
+static int
+sink_accumulators_in_statement_list(ASTNode* list_head, const sink_locals* locals, const string_vec* assigned_vars)
+{
+	int moves = 0;
+	string_vec done = VEC_INITIALIZER;
+	//TP: the analysis of a statement does not depend on its position, so it is done once and permuted along with the statements
+	node_vec parents = VEC_INITIALIZER;
+	int_vec  sides   = VEC_INITIALIZER;
+	sink_collect_slots(list_head,&parents,&sides);
+	const int n = parents.size;
+	sink_stmt* stmts = malloc(sizeof(sink_stmt)*(n+1));
+	for(int i = 0; i < n; ++i) stmts[i] = sink_analyze_statement(sink_slot_statement(&parents,&sides,i));
+	{
+		struct hashmap_s index_map;
+		hashmap_create(4096,&index_map);
+		int* indices = malloc(sizeof(int)*(locals->names.size+1));
+		for(size_t v = 0; v < locals->names.size; ++v)
+		{
+			indices[v] = v;
+			hashmap_put(&index_map,locals->names.data[v],strlen(locals->names.data[v]),&indices[v]);
+		}
+		for(int i = 0; i < n; ++i)
+		{
+			for(size_t k = 0; k < stmts[i].reads.size; ++k)
+			{
+				const int* v = hashmap_get(&index_map,stmts[i].reads.data[k],strlen(stmts[i].reads.data[k]));
+				if(v) push_int(&stmts[i].read_locals,*v);
+			}
+			if(stmts[i].kill)
+			{
+				const int* v = hashmap_get(&index_map,stmts[i].kill,strlen(stmts[i].kill));
+				if(v) stmts[i].kill_local = *v;
+			}
+		}
+		hashmap_destroy(&index_map);
+		free(indices);
+	}
+	//TP: only variables updated by a movable statement reading them can be accumulators
+	string_vec updated = VEC_INITIALIZER;
+	for(int i = 0; i < n; ++i)
+		if(stmts[i].movable && sink_reads(&stmts[i],stmts[i].target) && !str_vec_contains(updated,stmts[i].target)) push(&updated,stmts[i].target);
+	bool* in_group = malloc(sizeof(bool)*(n+1));
+	int*  new_order = malloc(sizeof(int)*(n+1));
+	for(int round = 0; round < 64; ++round)
+	{
+		bool moved = false;
+		//TP: live register units of all locals of known type before each statement
+		long* old_total = calloc(n+1,sizeof(long));
+		long old_max = 0;
+		{
+			const size_t nv = locals->names.size;
+			bool* live = calloc(nv+1,sizeof(bool));
+			long total = 0;
+			for(int i = n-1; i >= 0; --i)
+			{
+				const sink_stmt* s = &stmts[i];
+				if(s->kill_local >= 0)
+				{
+					const int v = s->kill_local;
+					if(live[v] && !sink_reads(s,s->kill)) { live[v] = false; if(locals->units.data[v] > 0) total -= locals->units.data[v]; }
+				}
+				for(size_t k = 0; k < s->read_locals.size; ++k)
+				{
+					const int v = s->read_locals.data[k];
+					if(!live[v]) { live[v] = true; if(locals->units.data[v] > 0) total += locals->units.data[v]; }
+				}
+				old_total[i] = total;
+				if(total > old_max) old_max = total;
+			}
+			free(live);
+		}
+		for(int i = 0; i < n && !moved; ++i)
+		{
+			//TP: candidate accumulator a: initialized by statement i and updated later by a movable statement reading it
+			const sink_stmt* init = &stmts[i];
+			if(!init->movable || !init->kill || init->kill != init->target) continue;
+			const char* a = init->target;
+			if(!str_vec_contains(updated,a) || str_vec_contains(done,a)) continue;
+			const int a_index = str_vec_get_index(locals->names,a);
+			if(a_index < 0 || locals->units.data[a_index] <= 0) continue;
+			bool touched_before = false;
+			for(int j = 0; j < i; ++j) touched_before |= sink_touches(&stmts[j],a);
+			if(touched_before) continue;
+			int T = -1;
+			bool has_update = false;
+			for(int j = i+1; j < n; ++j)
+			{
+				if(!sink_touches(&stmts[j],a)) continue;
+				if(stmts[j].movable && stmts[j].target == a) { has_update |= sink_reads(&stmts[j],a); continue; }
+				T = j;
+				break;
+			}
+			push(&done,a);
+			if(T < 0 || !has_update) continue;
+			//TP: candidate targets: T, and the last uses of the operands that would otherwise live longer
+			int_vec targets = VEC_INITIALIZER;
+			push_int(&targets,T);
+			sink_build_group(stmts,n,a,T,assigned_vars,in_group);
+			for(int j = 0; j < T; ++j)
+			{
+				if(!in_group[j]) continue;
+				for(size_t k = 0; k < stmts[j].reads.size; ++k)
+				{
+					const char* v = stmts[j].reads.data[k];
+					if(!str_vec_contains(*assigned_vars,v) || v == a) continue;
+					int last_use = -1;
+					for(int x = 0; x < n; ++x) if(!in_group[x] && sink_touches(&stmts[x],v)) last_use = x;
+					if(last_use > i && last_use < T && !int_vec_contains(targets,last_use)) push_int(&targets,last_use);
+				}
+			}
+			//latest first
+			for(size_t x = 0; x < targets.size; ++x)
+				for(size_t y = x+1; y < targets.size; ++y)
+					if(targets.data[y] > targets.data[x]) { const int tmp = targets.data[x]; targets.data[x] = targets.data[y]; targets.data[y] = tmp; }
+			for(size_t x = 0; x < targets.size && !moved; ++x)
+			{
+				const int t = targets.data[x];
+				sink_build_group(stmts,n,a,t,assigned_vars,in_group);
+				bool any = false;
+				for(int j = 0; j < t; ++j)
+				{
+					//TP: a member that is already right before t (or before other members only) does not move
+					if(!in_group[j]) continue;
+					for(int k = j+1; k < t; ++k) if(!in_group[k]) { any = true; break; }
+				}
+				if(!any) continue;
+				if(!sink_try_move(stmts,n,in_group,t,locals,assigned_vars,new_order,old_total,old_max)) continue;
+				if(getenv("ACC_SINK_DEBUG"))
+				{
+					int count = 0;
+					for(int j = 0; j < t; ++j) count += in_group[j];
+					fprintf(stderr,"ACC_SINK: %s: moved %d statements to before statement %d/%d\n",a,count,t,n);
+				}
+				sink_stmt* permuted = malloc(sizeof(sink_stmt)*(n+1));
+				for(int k = 0; k < n; ++k) permuted[k] = stmts[new_order[k]];
+				for(int k = 0; k < n; ++k)
+				{
+					stmts[k] = permuted[k];
+					ASTNode* p = (ASTNode*)parents.data[k];
+					if(sides.data[k]) p->rhs = stmts[k].node;
+					else              p->lhs = stmts[k].node;
+					stmts[k].node->parent = p;
+				}
+				free(permuted);
+				moved = true;
+				++moves;
+			}
+			free_int_vec(&targets);
+		}
+		free(old_total);
+		if(!moved) break;
+	}
+	free_str_vec(&updated);
+	for(int i = 0; i < n; ++i) { free_str_vec(&stmts[i].reads); free_str_vec(&stmts[i].writes); free_int_vec(&stmts[i].read_locals); }
+	free(stmts); free(in_group); free(new_order);
+	free_node_vec(&parents);
+	free_int_vec(&sides);
+	free_str_vec(&done);
+	return moves;
+}
+static void
+sink_collect_assigned(const ASTNode* node, string_vec* dst)
+{
+	sink_collect_writes(node,dst);
+}
+static int
+sink_accumulators(ASTNode* node)
+{
+	if(node->type & NODE_KFUNCTION)
+	{
+		if(!node->rhs || !node->rhs->rhs) return 0;
+		ASTNode* compound_statement = node->rhs->rhs;
+		if(!compound_statement->lhs || !(compound_statement->lhs->type & NODE_STATEMENT_LIST_HEAD)) return 0;
+		sink_locals locals = {VEC_INITIALIZER,VEC_INITIALIZER};
+		sink_collect_declarations(compound_statement,&locals);
+		string_vec assigned = VEC_INITIALIZER;
+		sink_collect_assigned(compound_statement,&assigned);
+		//TP: declared variables are locals even if never assigned (e.g. assigned via hidden text)
+		for(size_t i = 0; i < locals.names.size; ++i) if(!str_vec_contains(assigned,locals.names.data[i])) push(&assigned,locals.names.data[i]);
+		const int res = sink_accumulators_in_statement_list(compound_statement->lhs,&locals,&assigned);
+		free_str_vec(&locals.names);
+		free_int_vec(&locals.units);
+		free_str_vec(&assigned);
+		return res;
+	}
+	int res = 0;
+	if(node->lhs) res += sink_accumulators(node->lhs);
+	if(node->rhs) res += sink_accumulators(node->rhs);
 	return res;
 }
 
@@ -7832,6 +8948,7 @@ gen_kernels_recursive(const ASTNode* node, char** dfunctions,
           if(compound_statement->lhs) print_node_text(kernel_fp, compound_statement->lhs);
           fclose(kernel_fp);
           prune_unreachable_stencil_cases(sdefinitions, compound_statement->lhs, kernel_text, dfuncs_text);
+          inline_single_use_previous_preloads(sdefinitions, compound_statement->lhs, kernel_text, dfuncs_text);
           free(kernel_text);
         }
         if(compound_statement->lhs) eliminate_duplicate_stencil_calls(compound_statement);
@@ -14544,6 +15661,8 @@ generate(const ASTNode* root_in, FILE* stream, const bool gen_mem_accesses, cons
   	{
 		generate_minimized_code(root,gen_mem_accesses,&info);
   	}
+	if(!gen_mem_accesses) fold_zero_locals(root);
+	if(!gen_mem_accesses) sink_accumulators(root);
 
 	//TP: done after possible code elimination to have the most accurate static information
         // Stencil generator
