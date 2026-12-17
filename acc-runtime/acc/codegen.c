@@ -15801,10 +15801,10 @@ split_analysis_kernels(const char* src, const int max_files)
   }
   const size_t prefix_len = first_kernel - text;
 
-  size_t num_kernels = 0;
-  for(const char* kernel = first_kernel; kernel; kernel = strstr(kernel+1,kernel_start_str)) ++num_kernels;
-  analysis_kernel_span*  spans = malloc(sizeof(analysis_kernel_span)*num_kernels);
-  analysis_kernel_span** sorted_spans = malloc(sizeof(analysis_kernel_span*)*num_kernels);
+  size_t num_analysis_kernels = 0;
+  for(const char* kernel = first_kernel; kernel; kernel = strstr(kernel+1,kernel_start_str)) ++num_analysis_kernels;
+  analysis_kernel_span*  spans = malloc(sizeof(analysis_kernel_span)*num_analysis_kernels);
+  analysis_kernel_span** sorted_spans = malloc(sizeof(analysis_kernel_span*)*num_analysis_kernels);
   assert(spans && sorted_spans);
   {
     size_t i = 0;
@@ -15818,11 +15818,11 @@ split_analysis_kernels(const char* src, const int max_files)
     }
   }
 
-  const int num_files = (size_t)max_files < num_kernels ? max_files : (int)num_kernels;
-  qsort(sorted_spans,num_kernels,sizeof(analysis_kernel_span*),compare_analysis_kernel_spans_by_len);
+  const int num_files = (size_t)max_files < num_analysis_kernels ? max_files : (int)num_analysis_kernels;
+  qsort(sorted_spans,num_analysis_kernels,sizeof(analysis_kernel_span*),compare_analysis_kernel_spans_by_len);
   size_t* file_sizes = calloc(num_files,sizeof(size_t));
   assert(file_sizes);
-  for(size_t i = 0; i < num_kernels; ++i)
+  for(size_t i = 0; i < num_analysis_kernels; ++i)
   {
     int smallest = 0;
     for(int file = 1; file < num_files; ++file)
@@ -15842,7 +15842,7 @@ split_analysis_kernels(const char* src, const int max_files)
     fprintf(out,"#define AC_STENCIL_ACCESSES_KERNELS_ONLY 1\n");
     fprintf(out,"#include \"%s\"\n",STENCILACC_SRC);
     fwrite(text,1,prefix_len,out);
-    for(size_t i = 0; i < num_kernels; ++i)
+    for(size_t i = 0; i < num_analysis_kernels; ++i)
     {
       if(spans[i].file != file) continue;
       fwrite(text + spans[i].start,1,spans[i].len,out);
