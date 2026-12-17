@@ -100,6 +100,8 @@ intrinsic size
 
 intrinsic error_message
 intrinsic fatal_error_message
+//TP: assume(expr): expr holds for every launch of the kernel, see gen_assume_exclusions_base in codegen.c
+intrinsic assume
 intrinsic suppress_unused_warning
 intrinsic ac_is_loaded
 intrinsic ac_get_process_decomposition

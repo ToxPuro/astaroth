@@ -179,6 +179,8 @@ extern string_vec const_ints;
 extern string_vec const_int_values;
 extern string_vec run_const_ints;
 extern string_vec run_const_int_values;
+//TP: the build-time run of acc for a library compiled at runtime (see ac.y)
+extern bool RUNTIME_COMPILATION;
 
 #define TRAVERSE_PREAMBLE(FUNC_NAME) \
 	if(node->lhs) \
@@ -5075,6 +5077,328 @@ get_tail_node(ASTNode* node)
 	return new_node;
 }
 
+//TP: assume(expr) as a statement in the body of a kernel (not in a conditional or a loop) declares that expr holds for every launch of the kernel.
+//    expr is evaluated for each combination of the enum and bool input params of the kernel (see gen_kernel_num_of_combinations),
+//    with the values of the enums, bools and const ints (e.g. the overrides of the run_consts in the runtime compilation).
+//    The combinations for which expr is known to be false are never launched: their optimized kernels are still declared,
+//    to keep the kernel enums the same in all of the builds, but they are left empty and launching one is a fatal error.
+//    If expr can not be evaluated (e.g. depends on a run_const that is not overridden or on a real param) nothing is excluded.
+//    The calls are removed from the code after this, so assume generates no code.
+static string_vec assume_excluded_kernels = VEC_INITIALIZER;
+static bool
+is_assume_call_name(const char* name)
+{
+	return name && (!strcmp(name,"assume") || !strncmp(name,"assume_AC_MANGLED_NAME__",strlen("assume_AC_MANGLED_NAME__")));
+}
+static const char*
+assume_call_name(const ASTNode* node)
+{
+	if(!(node->type & NODE_FUNCTION_CALL) || !node->lhs) return NULL;
+	const ASTNode* id = get_node_by_token(IDENTIFIER,node->lhs);
+	return id ? id->buffer : NULL;
+}
+typedef struct
+{
+	bool known;
+	double val;
+} assume_value;
+typedef struct
+{
+	const char* s;
+	const string_vec* names;
+	const string_vec* vals;
+	int depth;
+	bool error;
+} assume_parser;
+static assume_value assume_eval_str(const char* str, const string_vec* names, const string_vec* vals, const int depth);
+static assume_value
+assume_resolve(const char* name, const assume_parser* p)
+{
+	const assume_value unknown = {false,0};
+	if(p->depth > 32) return unknown;
+	if(p->names)
+	{
+		for(size_t i = 0; i < p->names->size; ++i)
+			if(!strcmp(p->names->data[i],name)) return assume_eval_str(p->vals->data[i],NULL,NULL,p->depth+1);
+	}
+	if(!strcmp(name,"true"))  return (assume_value){true,1};
+	if(!strcmp(name,"false")) return (assume_value){true,0};
+	for(size_t i = 0; i < e_info.names.size; ++i)
+	{
+		assume_value val = {true,-1};
+		for(size_t j = 0; j < e_info.options[i].size; ++j)
+		{
+			//TP: the values of the options without an explicit value follow the previous one
+			if(e_info.values[i].data[j])
+				val = assume_eval_str(e_info.values[i].data[j],NULL,NULL,p->depth+1);
+			else
+				++val.val;
+			if(!strcmp(e_info.options[i].data[j],name)) return val;
+		}
+	}
+	//TP: the values of run_consts are placeholders before the runtime compilation, so only const ints
+	for(size_t i = 0; i < const_ints.size; ++i)
+		if(!strcmp(const_ints.data[i],name)) return assume_eval_str(const_int_values.data[i],NULL,NULL,p->depth+1);
+	return unknown;
+}
+static void
+assume_skip_space(assume_parser* p)
+{
+	while(*p->s == ' ' || *p->s == '\t' || *p->s == '\n') ++p->s;
+}
+static bool
+assume_accept(assume_parser* p, const char* op)
+{
+	assume_skip_space(p);
+	const size_t len = strlen(op);
+	if(strncmp(p->s,op,len)) return false;
+	//TP: do not take the < of <= etc.
+	if(len == 1 && strchr("<>=!&|",op[0]) && (p->s[1] == '=' || (p->s[1] == op[0] && strchr("&|",op[0])))) return false;
+	p->s += len;
+	return true;
+}
+static assume_value assume_parse_or(assume_parser* p);
+static assume_value
+assume_parse_primary(assume_parser* p)
+{
+	const assume_value unknown = {false,0};
+	assume_skip_space(p);
+	if(assume_accept(p,"("))
+	{
+		const assume_value res = assume_parse_or(p);
+		if(!assume_accept(p,")")) p->error = true;
+		return res;
+	}
+	if(isdigit((unsigned char)*p->s) || *p->s == '.')
+	{
+		char* end;
+		const double val = strtod(p->s,&end);
+		p->s = end;
+		//TP: suffixes of literals, e.g. 1.0f
+		while(isalpha((unsigned char)*p->s)) ++p->s;
+		return (assume_value){true,val};
+	}
+	if(isalpha((unsigned char)*p->s) || *p->s == '_')
+	{
+		const char* start = p->s;
+		while(isalnum((unsigned char)*p->s) || *p->s == '_' || *p->s == '.') ++p->s;
+		char name[4096];
+		const size_t len = (size_t)(p->s-start) < sizeof(name)-1 ? (size_t)(p->s-start) : sizeof(name)-1;
+		memcpy(name,start,len);
+		name[len] = '\0';
+		assume_skip_space(p);
+		//TP: function calls, array accesses etc. are not evaluated
+		if(*p->s == '(' || *p->s == '[')
+		{
+			p->error = true;
+			return unknown;
+		}
+		return assume_resolve(name,p);
+	}
+	p->error = true;
+	return unknown;
+}
+static assume_value
+assume_parse_unary(assume_parser* p)
+{
+	if(assume_accept(p,"!"))
+	{
+		const assume_value v = assume_parse_unary(p);
+		return (assume_value){v.known,!v.val};
+	}
+	if(assume_accept(p,"-"))
+	{
+		const assume_value v = assume_parse_unary(p);
+		return (assume_value){v.known,-v.val};
+	}
+	if(assume_accept(p,"+")) return assume_parse_unary(p);
+	return assume_parse_primary(p);
+}
+static assume_value
+assume_parse_mul(assume_parser* p)
+{
+	assume_value res = assume_parse_unary(p);
+	while(!p->error)
+	{
+		int op = 0;
+		if(assume_accept(p,"*")) op = '*';
+		else if(assume_accept(p,"/")) op = '/';
+		else if(assume_accept(p,"%")) op = '%';
+		else break;
+		const assume_value rhs = assume_parse_unary(p);
+		res.known = res.known && rhs.known && !(op != '*' && rhs.val == 0);
+		if(!res.known) continue;
+		if(op == '*') res.val *= rhs.val;
+		else if(op == '/') res.val /= rhs.val;
+		else res.val = (double)((long long)res.val % (long long)rhs.val);
+	}
+	return res;
+}
+static assume_value
+assume_parse_add(assume_parser* p)
+{
+	assume_value res = assume_parse_mul(p);
+	while(!p->error)
+	{
+		int op = 0;
+		if(assume_accept(p,"+")) op = '+';
+		else if(assume_accept(p,"-")) op = '-';
+		else break;
+		const assume_value rhs = assume_parse_mul(p);
+		res.known = res.known && rhs.known;
+		res.val = op == '+' ? res.val + rhs.val : res.val - rhs.val;
+	}
+	return res;
+}
+static assume_value
+assume_parse_cmp(assume_parser* p)
+{
+	assume_value res = assume_parse_add(p);
+	while(!p->error)
+	{
+		const char* ops[] = {"<=",">=","==","!=","<",">"};
+		int op = -1;
+		for(int i = 0; i < 6 && op < 0; ++i)
+			if(assume_accept(p,ops[i])) op = i;
+		if(op < 0) break;
+		const assume_value rhs = assume_parse_add(p);
+		const double a = res.val, b = rhs.val;
+		const bool vals[] = {a <= b, a >= b, a == b, a != b, a < b, a > b};
+		res = (assume_value){res.known && rhs.known, vals[op]};
+	}
+	return res;
+}
+static assume_value
+assume_parse_and(assume_parser* p)
+{
+	assume_value res = assume_parse_cmp(p);
+	while(!p->error && assume_accept(p,"&&"))
+	{
+		const assume_value rhs = assume_parse_cmp(p);
+		//TP: false && unknown is false
+		if((res.known && !res.val) || (rhs.known && !rhs.val)) res = (assume_value){true,0};
+		else res = (assume_value){res.known && rhs.known,1};
+	}
+	return res;
+}
+static assume_value
+assume_parse_or(assume_parser* p)
+{
+	assume_value res = assume_parse_and(p);
+	while(!p->error && assume_accept(p,"||"))
+	{
+		const assume_value rhs = assume_parse_and(p);
+		//TP: true || unknown is true
+		if((res.known && res.val) || (rhs.known && rhs.val)) res = (assume_value){true,1};
+		else res = (assume_value){res.known && rhs.known,0};
+	}
+	return res;
+}
+static assume_value
+assume_eval_str(const char* str, const string_vec* names, const string_vec* vals, const int depth)
+{
+	assume_parser p = {str,names,vals,depth,false};
+	const assume_value res = assume_parse_or(&p);
+	assume_skip_space(&p);
+	if(p.error || *p.s != '\0') return (assume_value){false,0};
+	return res;
+}
+static bool
+in_conditional_or_loop(const ASTNode* node, const ASTNode* kernel)
+{
+	for(const ASTNode* parent = node->parent; parent && parent != kernel; parent = parent->parent)
+	{
+		if(parent->type & NODE_IF) return true;
+		const ASTNode* head = parent->lhs && parent->lhs->lhs ? parent->lhs->lhs : NULL;
+		if(head && head->buffer && (!strcmp(head->buffer,"for") || !strcmp(head->buffer,"while"))) return true;
+	}
+	return false;
+}
+static void
+get_kernel_assumes(const ASTNode* node, const ASTNode* kernel, node_vec* dst)
+{
+	if(node->lhs) get_kernel_assumes(node->lhs,kernel,dst);
+	if(node->rhs) get_kernel_assumes(node->rhs,kernel,dst);
+	if(!is_assume_call_name(assume_call_name(node))) return;
+	if(in_conditional_or_loop(node,kernel))
+		fatal("assume can only be used as a statement in the body of a kernel, not in a conditional or a loop: %s\n",combine_all_new(node));
+	push_node(dst,node);
+}
+//TP: the kernels and the expressions of their assumes, collected before the calls are removed.
+//    The calls have to be removed before the combinations are generated since the input params used only in assume
+//    should not become combinatorial params of the kernel
+static string_vec assume_kernels = VEC_INITIALIZER;
+static string_vec assume_exprs   = VEC_INITIALIZER;
+static void
+collect_assumes(const ASTNode* node)
+{
+	if(node->lhs) collect_assumes(node->lhs);
+	if(node->rhs) collect_assumes(node->rhs);
+	if(!(node->type & NODE_KFUNCTION)) return;
+	const char* kernel_name = get_node(NODE_FUNCTION_ID,node)->buffer;
+	if(strstr(kernel_name,"___optimized_") || strstr(kernel_name,"MONOMORPHIZED")) return;
+	node_vec assumes = VEC_INITIALIZER;
+	get_kernel_assumes(node,node,&assumes);
+	for(size_t i = 0; i < assumes.size; ++i)
+	{
+		const ASTNode* call = assumes.data[i];
+		if(!call->rhs) fatal("assume needs an argument in %s\n",kernel_name);
+		push(&assume_kernels,kernel_name);
+		push(&assume_exprs,intern(combine_all_new(call->rhs)));
+	}
+	free_node_vec(&assumes);
+}
+static void
+gen_assume_exclusions(const param_combinations combinations, const string_vec user_kernels_with_input_params, string_vec* const user_kernel_combinatorial_params)
+{
+	for(size_t kernel_index = 0; kernel_index < user_kernels_with_input_params.size; ++kernel_index)
+	{
+	const char* kernel_name = user_kernels_with_input_params.data[kernel_index];
+	if(str_vec_get_index(assume_kernels,kernel_name) < 0 || user_kernel_combinatorial_params[kernel_index].size == 0) continue;
+	const string_vec names = user_kernel_combinatorial_params[kernel_index];
+	int num_excluded = 0;
+	for(int i = 0; i < combinations.nums[kernel_index]; ++i)
+	{
+		const string_vec vals = combinations.vals[kernel_index + MAX_KERNELS*i];
+		for(size_t j = 0; j < assume_kernels.size; ++j)
+		{
+			if(assume_kernels.data[j] != kernel_name) continue;
+			const assume_value res = assume_eval_str(assume_exprs.data[j],&names,&vals,0);
+			if(res.known && !res.val)
+			{
+				push(&assume_excluded_kernels,sprintf_intern("%s___optimized_%d",kernel_name,i));
+				++num_excluded;
+				break;
+			}
+		}
+	}
+	if(num_excluded == combinations.nums[kernel_index])
+		fatal("assume excludes all of the %d input param combinations of %s\n",num_excluded,kernel_name);
+	if(num_excluded > 0)
+		printf("assume: %s: %d of %d input param combinations excluded\n",kernel_name,num_excluded,combinations.nums[kernel_index]);
+	}
+}
+static bool
+is_assume_excluded(const char* optimized_kernel_name)
+{
+	return str_vec_contains(assume_excluded_kernels,intern(optimized_kernel_name));
+}
+static void
+remove_assume_calls(ASTNode* node)
+{
+	if(node->lhs) remove_assume_calls(node->lhs);
+	if(node->rhs) remove_assume_calls(node->rhs);
+	if(!is_assume_call_name(assume_call_name(node))) return;
+	//TP: remove the whole statement (also the ;)
+	while(node->parent && !(node->parent->type & (NODE_STATEMENT_LIST_HEAD | NODE_BEGIN_SCOPE | NODE_FUNCTION))
+	      && ((node->parent->lhs == node && !node->parent->rhs) || (node->parent->rhs == node && !node->parent->lhs)))
+		node = node->parent;
+	set_buffers_empty(node);
+	node->lhs = NULL;
+	node->rhs = NULL;
+	node->type = NODE_UNKNOWN;
+	node->token = 0;
+}
 void
 gen_optimized_kernel_decls(ASTNode* node, const param_combinations combinations, const string_vec user_kernels_with_input_params,string_vec* const user_kernel_combinatorial_params, ASTNode* tail_node)
 {
@@ -5089,14 +5413,25 @@ gen_optimized_kernel_decls(ASTNode* node, const param_combinations combinations,
 		return;
 	ASTNode* head = astnode_create(NODE_UNKNOWN,NULL,NULL);
 	node_vec optimized_decls = VEC_INITIALIZER;
+	//TP: in the build-time run for runtime compilation (RUNTIME_COMPILATION) the kernels are never launched:
+	//    at startup the library is compiled again with the actual parameters and that one is loaded (acCompile, acLoadLibrary).
+	//    So the optimized kernels are only declared there (the headers stay the same) without copying the body of the kernel
+	//    for each combination, which for large kernels with many combinations takes gigabytes in all the passes after this
+	//    The same for the combinations excluded by assume (see gen_assume_exclusions_base)
+	const char* kernel_name = get_node(NODE_FUNCTION_ID,node)->buffer;
+	ASTNode* compound_statement = node->rhs ? node->rhs->rhs : NULL;
+	ASTNode* body = compound_statement ? compound_statement->lhs : NULL;
 	for(int i = 0; i < combinations.nums[kernel_index]; ++i)
 	{
+		const bool empty = RUNTIME_COMPILATION || is_assume_excluded(sprintf_intern("%s___optimized_%d",kernel_name,i));
+		if(compound_statement) compound_statement->lhs = empty ? NULL : body;
 		ASTNode* new_node = astnode_dup(node,NULL);
 		make_ids_unique(new_node);
 		ASTNode* function_id = (ASTNode*) get_node(NODE_FUNCTION_ID,new_node->lhs);
 		astnode_sprintf(function_id,"%s___optimized_%d",get_node(NODE_FUNCTION_ID,node)->buffer,i);
 		push_node(&optimized_decls,new_node);
 	}
+	if(compound_statement) compound_statement->lhs = body;
 	ASTNode* declarations = build_list_node(optimized_decls,"");
 	//TP: build_list_node duplicates the nodes
 	for(size_t i = 0; i < optimized_decls.size; ++i) astnode_destroy((ASTNode*)optimized_decls.data[i]);
@@ -5134,12 +5469,22 @@ gen_kernel_ifs_base(ASTNode* node, const param_combinations combinations, const 
 		{
 			fprintf(fp, " && kernel_input_params.%s.%s ==  %s ",kernel_name,combination_params.data[j],combination_vals.data[j]);
 		}
+		if(fp_defs) fprintf(fp_defs,"%s___optimized_%d,",kernel_name,i);
+		if(is_assume_excluded(sprintf_intern("%s___optimized_%d",kernel_name,i)))
+		{
+			fprintf(fp,
+				")\n{\n"
+				"\tfprintf(stderr,\"Astaroth DSL fatal error: %s was launched with input params excluded by assume in it\\n\");\n"
+				"\tfflush(stderr);\n"
+				"\texit(EXIT_FAILURE);\n}\n"
+			,kernel_name);
+			continue;
+		}
 
 		fprintf(fp,
 				")\n{\n"
 				"\treturn %s___optimized_%d;\n}\n"
 		,kernel_name,representatives ? representatives[kernel_index + MAX_KERNELS*i] : i);
-		if(fp_defs) fprintf(fp_defs,"%s___optimized_%d,",kernel_name,i);
 	}
 	
 	fclose(fp);
@@ -5184,9 +5529,15 @@ gen_kernel_ifs(ASTNode* root, const bool optimize_input_params)
 {
 	FILE* fp = fopen("user_kernels_ifs.h","w");
 	fclose(fp);
+	assume_excluded_kernels.size = 0;
+	assume_kernels.size = 0;
+	assume_exprs.size = 0;
+	collect_assumes(root);
+	remove_assume_calls(root);
 	if(!optimize_input_params) return;
 	//TP: should be in reset_all_files but does not work for some reason
         combinatorial_params_info info = get_combinatorial_params_info(root);
+	gen_assume_exclusions(info.params,info.kernels_with_input_params,info.kernel_combinatorial_params);
  	gen_kernel_ifs_base(root,info.params,info.kernels_with_input_params,info.kernel_combinatorial_params,NULL);
         free_combinatorial_params_info(&info);
 }
@@ -15367,6 +15718,8 @@ dedup_optimized_kernels(ASTNode* root, const combinatorial_params_info* info)
 		const int combination_index = get_suffix_int(name,"___optimized_");
 		const int kernel_index = str_vec_get_index(info->kernels_with_input_params,remove_suffix_intern(name,"___optimized_"));
 		if(kernel_index < 0 || combination_index < 0 || combination_index >= info->params.nums[kernel_index]) continue;
+		//TP: never launched, see gen_assume_exclusions_base
+		if(is_assume_excluded(name)) continue;
 		kept[kernel_index + MAX_KERNELS*combination_index] = kernel;
 	}
 	for(size_t kernel_index = 0; kernel_index < info->kernels_with_input_params.size; ++kernel_index)
