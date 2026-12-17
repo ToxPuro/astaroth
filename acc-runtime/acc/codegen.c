@@ -8303,7 +8303,8 @@ static int sink_type_units(const char* type);
 static bool
 sink_is_pure_call_name(const char* name)
 {
-	//TP: previous() reads memory: statements with it read AC_SINK_MEMORY (see sink_analyze_statement)
+	//TP: previous() is pure: it is the value at the start of the kernel regardless of the writes in it
+	//    (acAnalysisCheckForDSLErrors in stencil_accesses.cpp checks that it is never called after a write to the field)
 	const char* pure[] = {"max","min","sqrt","abs","fabs","exp","log","pow","sin","cos","tan","tanh","real","AcReal","float","int",
 			      "sum","fmax","fmin","sign","dot","cross","norm","len","sqr","square","fabsf","sqrtf","previous","previous_base"};
 	char* base = strdup(name);
@@ -8327,95 +8328,6 @@ sink_calls_are_pure(const ASTNode* node)
 	if(node->lhs && !sink_calls_are_pure(node->lhs)) return false;
 	if(node->rhs && !sink_calls_are_pure(node->rhs)) return false;
 	return true;
-}
-//TP: the base name of a call, without the overload mangling
-static const char*
-sink_call_base_name(const char* name)
-{
-	const char* mangled = strstr(name,"_AC_MANGLED_NAME_");
-	return mangled ? sprintf_intern("%.*s",(int)(mangled-name),name) : intern(name);
-}
-static bool
-sink_reads_previous(const ASTNode* node)
-{
-	if((node->type & NODE_FUNCTION_CALL) && node->lhs)
-	{
-		const ASTNode* callee = get_node_by_token(IDENTIFIER,node->lhs);
-		if(callee && callee->buffer)
-		{
-			const char* base = sink_call_base_name(callee->buffer);
-			if(!strcmp(base,"previous") || !strcmp(base,"previous_base")) return true;
-		}
-	}
-	return (node->lhs && sink_reads_previous(node->lhs)) || (node->rhs && sink_reads_previous(node->rhs));
-}
-static bool sink_may_write_memory(const ASTNode* node);
-const ASTNode* get_dfunc(const char* name);
-static void
-sink_collect_declared_names(const ASTNode* node, string_vec* dst)
-{
-	if(node->lhs) sink_collect_declared_names(node->lhs,dst);
-	if(node->rhs) sink_collect_declared_names(node->rhs,dst);
-	if(!(node->type & NODE_DECLARATION)) return;
-	const ASTNode* id = get_node_by_token(IDENTIFIER,node);
-	if(id && id->buffer && !str_vec_contains(*dst,intern(id->buffer))) push(dst,intern(id->buffer));
-}
-static bool
-sink_assigns_undeclared(const ASTNode* node, const string_vec* declared)
-{
-	if(node->type & NODE_ASSIGNMENT && node->lhs)
-	{
-		const ASTNode* id = get_node_by_token(IDENTIFIER,node->lhs);
-		if(!id || !id->buffer || !str_vec_contains(*declared,intern(id->buffer))) return true;
-	}
-	return (node->lhs && sink_assigns_undeclared(node->lhs,declared)) || (node->rhs && sink_assigns_undeclared(node->rhs,declared));
-}
-//TP: whether a device function may write memory: it calls something that may, or assigns to something not declared in it
-//    (its parameters and locals). Cached; a function on the current call chain (recursion) is assumed to write
-static bool
-sink_dfunc_may_write(const char* name)
-{
-	static string_vec known = VEC_INITIALIZER;
-	static int_vec    known_res = VEC_INITIALIZER;
-	static string_vec in_progress = VEC_INITIALIZER;
-	const int index = str_vec_get_index(known,name);
-	if(index >= 0) return known_res.data[index];
-	if(str_vec_contains(in_progress,name)) return true;
-	const ASTNode* def = get_dfunc(name);
-	if(!def) return true;
-	push(&in_progress,name);
-	string_vec declared = VEC_INITIALIZER;
-	sink_collect_declared_names(def,&declared);
-	const bool res = sink_assigns_undeclared(def,&declared) || (def->rhs && sink_may_write_memory(def->rhs));
-	free_str_vec(&declared);
-	in_progress.size--;
-	push(&known,name);
-	push_int(&known_res,res);
-	return res;
-}
-//TP: whether a call in node may write memory (the output buffers previous() reads): writes, reductions, atomics,
-//    and calls of functions that are not known to only read
-static bool
-sink_may_write_memory(const ASTNode* node)
-{
-	if((node->type & NODE_FUNCTION_CALL) && node->lhs && node->token != CAST)
-	{
-		const ASTNode* callee = get_node_by_token(IDENTIFIER,node->lhs);
-		const bool cast = !callee && sink_type_units(combine_all_new(node->lhs)) > 0;
-		if(!cast)
-		{
-			if(!callee || !callee->buffer) return true;
-			const char* base = sink_call_base_name(callee->buffer);
-			if(strstr(base,"write") || strstr(base,"reduce") || strstr(base,"atomic")) return true;
-			if(!sink_is_pure_call_name(callee->buffer) && strcmp(base,"value"))
-			{
-				const Symbol* sym = get_symbol(NODE_VARIABLE_ID | NODE_FUNCTION_ID,callee->buffer,NULL);
-				const bool read_only = sym && (sym->tspecifier == STENCIL_STR || str_vec_contains(sym->tqualifiers,INTRINSIC_STR));
-				if(!read_only && sink_dfunc_may_write(intern(callee->buffer))) return true;
-			}
-		}
-	}
-	return (node->lhs && sink_may_write_memory(node->lhs)) || (node->rhs && sink_may_write_memory(node->rhs));
 }
 static int
 sink_count_nodes(const ASTNode* node, const NodeType type)
@@ -8467,7 +8379,6 @@ sink_analyze_statement(ASTNode* stmt)
 			free(rhs_text);
 			if(strcmp(op,"=")) push(&res.reads,simple_lhs);
 			else if(!str_vec_contains(res.reads,simple_lhs)) res.kill = simple_lhs;
-			if(sink_reads_previous(body->rhs)) push(&res.reads,intern("AC_SINK_MEMORY"));
 			res.movable = true;
 			res.target  = simple_lhs;
 			free(text);
@@ -8480,7 +8391,6 @@ sink_analyze_statement(ASTNode* stmt)
 		//TP: treat everything in it as both read and written
 		for(size_t i = 0; i < res.reads.size; ++i) if(!str_vec_contains(res.writes,res.reads.data[i])) push(&res.writes,res.reads.data[i]);
 	}
-	if(hidden_code || sink_may_write_memory(stmt)) push(&res.writes,intern("AC_SINK_MEMORY"));
 	//TP: a declaration without initialization: the value before it is dead
 	if(!assignment && get_node(NODE_DECLARATION,stmt) && get_node(NODE_TSPEC,stmt) && !get_node(NODE_FUNCTION_CALL | NODE_BEGIN_SCOPE,stmt))
 	{

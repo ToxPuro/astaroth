@@ -19,8 +19,10 @@
 //      3. they share an array accessed at the current iteration in both (unrelated loops are not fused).
 //    The bodies are kept as separate scopes in the fused loop, so their locals do not clash, and the loop variable of the second loop
 //    is declared from the one of the first if the names differ.
-//    write(F[k],...) is a write and previous(F[k]), value(F[k]), stencil calls on F[k] reads of the element k of the field array F,
-//    so a write is never moved past a read of the same field. Other calls with side effects are barriers except reductions,
+//    write(F[k],...) is a write and value(F[k]), stencil calls on F[k] reads of the element k of the field array F,
+//    so a write is never moved past a read of the same field. previous(F) is pure: it is the value at the start of the kernel
+//    regardless of the writes (acAnalysisCheckForDSLErrors in stencil_accesses.cpp checks that it is never called after a write to F),
+//    so it only reads what its argument depends on, e.g. the index in previous(F[k]). Other calls with side effects are barriers except reductions,
 //    which write a pseudo variable per output.
 //
 //    Contraction: an array declared in the kernel body, without initializer, of which every use in the kernel is an access at the
@@ -250,6 +252,37 @@ lf_is_marker_call(const char* name)
 	return !strcmp(name,"ac_dynamic_stencils_begin") || !strcmp(name,"ac_dynamic_stencils_end")
 	    || !strcmp(name,"ac_rolled_loop_begin") || !strcmp(name,"ac_rolled_loop_end");
 }
+//TP: a global Field, Field3, ... (or an array of them). Only the global symbol table is checked, so a local Field3 s is not one
+static bool
+lf_is_global_field(const char* name)
+{
+	const Symbol* sym = get_symbol(NODE_VARIABLE_ID,intern(name),NULL);
+	return sym && is_field_expr(sym->tspecifier);
+}
+//TP: the reads of the argument of previous: everything except the global fields themselves, since previous does not see the writes to them
+static void
+lf_collect_previous_arg(const ASTNode* node, lf_context* ctx)
+{
+	if(!node) return;
+	if(node->token == IDENTIFIER && node->buffer && !(node->type & NODE_MEMBER_ID))
+	{
+		if(!lf_is_global_field(node->buffer)) lf_record(ctx,node->buffer,LF_SCALAR,0,false,false);
+		return;
+	}
+	if(node->type & NODE_ARRAY_ACCESS)
+	{
+		lf_collect_previous_arg(node->lhs,ctx);
+		lf_collect(node->rhs,ctx);
+		return;
+	}
+	if(node->type & NODE_FUNCTION_CALL)
+	{
+		lf_collect(node,ctx);
+		return;
+	}
+	lf_collect_previous_arg(node->lhs,ctx);
+	lf_collect_previous_arg(node->rhs,ctx);
+}
 static void
 lf_collect_call(const ASTNode* node, const char* name, lf_context* ctx)
 {
@@ -259,15 +292,8 @@ lf_collect_call(const ASTNode* node, const char* name, lf_context* ctx)
 	const bool is_previous = !strcmp(name,"previous") || !strncmp(name,"previous_AC_MANGLED_NAME__",strlen("previous_AC_MANGLED_NAME__"));
 	if(is_previous)
 	{
-		//TP: previous reads the output buffer, i.e. what write wrote, so the field has to be known
-		bool known = args.size == 1;
-		if(known)
-		{
-			const ASTNode* field = lf_strip_wrappers(args.data[0]);
-			known = field && (field->token == IDENTIFIER || ((field->type & NODE_ARRAY_ACCESS) && field->lhs && lf_strip_wrappers(field->lhs)->token == IDENTIFIER));
-		}
-		if(!known) LF_SET_BARRIER(ctx);
-		if(node->rhs) lf_collect(node->rhs,ctx);
+		//TP: pure, see the comment at the top
+		for(size_t i = 0; i < args.size; ++i) lf_collect_previous_arg(args.data[i],ctx);
 	}
 	else if(is_write && args.size == 2)
 	{

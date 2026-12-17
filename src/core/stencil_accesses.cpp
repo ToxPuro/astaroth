@@ -193,6 +193,12 @@ AC_ANALYSIS_SHARED_STATIC int previous_accessed[NUM_ALL_FIELDS+NUM_ALL_PROFILES]
 AC_ANALYSIS_SHARED_STATIC int incoming_ray_value_accessed[NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1]{};
 AC_ANALYSIS_SHARED_STATIC int outgoing_ray_value_accessed[NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1]{};
 AC_ANALYSIS_SHARED_STATIC int written_fields[NUM_ALL_FIELDS]{};
+//TP: fields written to the output buffer so far in the kernel (write, write_at_point, write_to_index; not the writes to the input buffer).
+//    previous() reads the output buffer and acc treats it as pure, i.e. as the value at the start of the kernel regardless of the writes
+//    (loop fusion, sinking, direct reads instead of preloads). That holds only if previous is never called on a field after a write to it,
+//    which acAnalysisCheckForDSLErrors checks with this.
+AC_ANALYSIS_SHARED_STATIC bool output_written_fields[NUM_ALL_FIELDS+1]{};
+AC_ANALYSIS_SHARED_STATIC int  previous_after_write_field = -1;
 AC_ANALYSIS_SHARED_STATIC int written_complex_fields[NUM_COMPLEX_FIELDS+1]{};
 AC_ANALYSIS_SHARED_STATIC int read_complex_fields[NUM_COMPLEX_FIELDS+1]{};
 AC_ANALYSIS_SHARED_STATIC int read_fields[NUM_ALL_FIELDS]{};
@@ -858,6 +864,7 @@ write_base(const Field& field, const AcReal&)
 	if(field_index < 0) return;
 	if(field_index >= NUM_FIELDS) return;
 	written_fields[field] |= AC_IN_BOUNDS_WRITE;
+	output_written_fields[field] = true;
 }
 
 AC_ANALYSIS_SHARED void
@@ -876,6 +883,7 @@ AC_ANALYSIS_SHARED void
 write_at_point (const Field& field, const AcReal&, const int x, const int y, const int z)
 {
 	mark_as_written(field,x,y,z);
+	if((int)field >= 0 && (int)field < NUM_ALL_FIELDS) output_written_fields[field] = true;
 }
 template <typename T, typename T2>
 AcReal
@@ -910,6 +918,7 @@ AC_ANALYSIS_SHARED void
 write_to_index (const Field& field, const int&, const AcReal&)
 {
 	written_fields[field] |= AC_OUT_OF_BOUNDS_WRITE;
+	output_written_fields[field] = true;
 }
 //TP: previous() calls inside long rolled loops (between ac_rolled_loop_begin/end, see loop_hoisting.h in acc).
 //    If all previous() calls on a field are like that stencilgen reads vba.out at the call instead of preloading
@@ -928,6 +937,7 @@ previous_base(const Field& field)
 	if(ac_rolled_loop_depth == 0 || written_before) previous_accessed_dynamically[field] = 0;
 	else if(!previous_accessed[field])               previous_accessed_dynamically[field] = 1;
 	previous_accessed[field] = 1;
+	if((int)field < NUM_ALL_FIELDS && output_written_fields[field] && previous_after_write_field < 0) previous_after_write_field = (int)field;
 	return AcReal(1.0);
 }
 AC_ANALYSIS_SHARED AcReal
@@ -1109,6 +1119,8 @@ reset_info_arrays()
     memset(field_has_stencil_op,0, sizeof(field_has_stencil_op));
     memset(field_has_ray_op,0, sizeof(field_has_ray_op));
     memset(written_fields, 0,    sizeof(written_fields));
+    memset(output_written_fields, 0, sizeof(output_written_fields));
+    previous_after_write_field = -1;
     memset(previous_accessed, 0, sizeof(previous_accessed));
     memset(previous_accessed_dynamically, 0, sizeof(previous_accessed_dynamically));
     ac_rolled_loop_depth = 0;
@@ -1226,6 +1238,14 @@ acAnalysisCheckForDSLErrors(const AcMeshInfo info)
 	for(size_t k = 0; k <NUM_KERNELS; ++k)
 	{
     		execute_kernel(k);
+		if(previous_after_write_field >= 0)
+		{
+			fprintf(stderr,"\nAstaroth DSL fatal error: In Kernel %s previous(%s) is called after a write to %s.\n"
+				       "acc treats previous as the value at the start of the kernel regardless of the writes in the kernel.\n"
+				       "Store the value of previous in a variable before the write instead.\n\n",
+				       kernel_names[k],field_names[previous_after_write_field],field_names[previous_after_write_field]);
+			exit(EXIT_FAILURE);
+		}
 	}
 	check_for_errors = false;
 }
