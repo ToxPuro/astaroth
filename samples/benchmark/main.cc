@@ -101,7 +101,7 @@ timer_event_stop(const char* format, ...)
     }
 }
 void
-calculate_timestep()
+calculate_timestep(const AcReal dt)
 {
     acDeviceSetInput(acGridGetDevice(),AC_dt,dt);
     acDeviceSetInput(acGridGetDevice(),AC_SUBSTEP,(AC_SUBSTEP_NUMBER)2);
@@ -254,7 +254,7 @@ main(int argc, char** argv)
         // Verification run
         const size_t nsteps = 10;
         for (size_t i = 0; i < nsteps; ++i) {
-	    calculate_timestep();
+	    calculate_timestep(dt);
 	    integrate(dt);
 
             if (!pid) {
@@ -308,6 +308,10 @@ main(int argc, char** argv)
         acGridSynchronizeStream(STREAM_ALL);
         results.push_back(timer_diff_nsec(t) / 1e6); // ms
         acGridSynchronizeStream(STREAM_ALL);
+    }
+
+    for (size_t i = 0; i < num_iters; ++i) {
+	    calculate_timestep(dt);
     }
 
     if (!pid) {

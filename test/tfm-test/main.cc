@@ -86,6 +86,21 @@ main(void)
 
     const auto graph = acGetOptimizedDSLTaskGraph(AC_tfm_update);
     acGridExecuteTaskGraph(graph,1);
+    for(int i = 0; i < 10; ++i) acGridExecuteTaskGraph(graph,1);
+    for(int i = 0; i < 100; ++i)
+    {
+      const AcReal start_time = MPI_Wtime();
+      acGridExecuteTaskGraph(graph,1);
+      acGridSynchronizeStream(STREAM_ALL);
+      const AcReal end_time   = MPI_Wtime();
+      fprintf(stderr,"TFM step took: %.14e\n",end_time-start_time);
+    }
+    const Volume nn = acGetLocalNN(acDeviceGetLocalConfig(acGridGetDevice()));
+    AcReal full_size    = (AcReal)nn.x*nn.y*nn.z*sizeof(AcReal);
+    const size_t prof   = PROF_SCRATCHPAD_INDEX(PROFILE_Umean_x);
+    AcReal reduced_size = (AcReal)acGetRealScratchpadSize(prof);
+    printf("Saving a factor of %14e memory for profile scratchpads\n",
+       full_size/reduced_size);
     const int retval = AC_SUCCESS;
     acGridSynchronizeStream(STREAM_ALL);
     if (pid == 0)

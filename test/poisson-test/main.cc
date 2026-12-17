@@ -269,8 +269,12 @@ main(void)
     //
     const Volume nn = acGetLocalNN(info);
     AcReal full_size =    (AcReal)nn.x*nn.y*nn.z*sizeof(AcReal);
-    AcReal reduced_size = (AcReal)acGetRealScratchpadSize(AC_upper_negative_MLM[0]);
+    AcReal reduced_size = (AcReal)acGetRealScratchpadSize(AC_upper_positive_MLM[0]);
     printf("Saving a factor of %14e memory for scratchpads for calculating harmonic expansion\n",full_size/reduced_size);
+    acGridQuit();
+    ac_MPI_Finalize();
+    fflush(stdout);
+    finalized = true;
     return 0;
 }
 
