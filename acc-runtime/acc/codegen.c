@@ -781,10 +781,25 @@ free_structs_info(structs_info* info)
 
 
 
+//TP: whether the struct has a fixed size array member (e.g. AcFieldMask). Such structs can be sized by constants of the generated headers
+//    (e.g. NUM_FIELDS), which differ between the first build and the runtime compiled library when e.g. dead fields are removed.
+static bool
+struct_has_array_member(const size_t struct_index)
+{
+  const string_vec dims = s_info.user_struct_field_dims[struct_index];
+  for(size_t j = 0; j < dims.size; ++j)
+	  if(dims.data[j][0] != '\0') return true;
+  return false;
+}
+//TP: the datatypes that get parameter tables (<type>_params in AcMeshInfo, compile-time params, param enums, AcType, ...).
+//    Structs with array members are left out: they would make the size of AcMeshInfo (and AcMesh, AcCompInfo) depend on the build,
+//    breaking the compatibility between the interface to the library and the runtime compiled library. They can still be kernel input params.
 string_vec
 get_all_datatypes()
 {
-  string_vec datatypes = str_vec_copy(s_info.user_structs);
+  string_vec datatypes = VEC_INITIALIZER;
+  for (size_t i = 0; i < s_info.user_structs.size; ++i)
+	  if(!struct_has_array_member(i)) push(&datatypes,s_info.user_structs.data[i]);
 
   for (size_t i = 0; i < primitive_datatypes.size; ++i)
 	  push(&datatypes,primitive_datatypes.data[i]);
