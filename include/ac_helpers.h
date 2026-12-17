@@ -11,7 +11,13 @@
 AC_BEGIN_C_DECLARATIONS
 
 void
+ac_unset_env();
+
+void
 ac_unset_floating_point_exceptions();
+
+void
+ac_restore_env();
 
 void
 ac_restore_floating_point_exceptions();

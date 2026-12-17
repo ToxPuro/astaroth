@@ -1,6 +1,8 @@
 #include "astaroth_helpers.h"
 
 #include <fenv.h>
+#include <signal.h>
+
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -22,6 +24,8 @@
 static int original_excepts{};
 #endif
 
+static sigset_t original_signal_bits{};
+
 void
 ac_unset_floating_point_exceptions()
 {
@@ -33,12 +37,29 @@ ac_unset_floating_point_exceptions()
 }
 
 void
+ac_unset_env()
+{
+    ac_restore_floating_point_exceptions();
+    sigset_t unblock;
+    sigemptyset(&unblock);
+    sigaddset(&unblock, SIGCHLD);
+    pthread_sigmask(SIG_UNBLOCK, &unblock, &original_signal_bits);
+}
+
+void
 ac_restore_floating_point_exceptions()
 {
 #ifdef __APPLE__
 #else
         feenableexcept(original_excepts);
 #endif
+}
+
+void
+ac_restore_env(const sigset_t old)
+{
+    ac_restore_floating_point_exceptions();
+    pthread_sigmask(SIG_SETMASK, &original_signal_bits, NULL);
 }
 
 const char*

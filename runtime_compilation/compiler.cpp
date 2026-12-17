@@ -400,7 +400,7 @@ set_affinity(const AcAffinity affinity)
 AcResult
 acCompile(const char* user_cmake_options, const char* target, AcMeshInfo mesh_info)
 {
-        ac_unset_floating_point_exceptions();
+	ac_unset_env();
 	if(mesh_info.runtime_compilation_build_path) dynamic_binary_path = mesh_info.runtime_compilation_build_path;
 	if(mesh_info.runtime_compilation_base_path)  dynamic_base_path  = mesh_info.runtime_compilation_base_path;
 	if(mesh_info.acc_compiler_path)  dynamic_acc_compiler_path  = mesh_info.acc_compiler_path;
@@ -440,7 +440,7 @@ acCompile(const char* user_cmake_options, const char* target, AcMeshInfo mesh_in
 	}
 	ac_mpi_barrier(mesh_info);
 	ac_mpi_bcast((int*)&res,mesh_info);
-        ac_restore_floating_point_exceptions();
+	ac_restore_env();
 	return res;
 }
 
