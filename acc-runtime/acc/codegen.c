@@ -4492,10 +4492,45 @@ is_pure_reduce_kernel(const int kernel)
 	return has_profile_reductions(kernel) && !has_stencil_ops(kernel);
 }
 
+static size_t
+count_variables(const char* datatype, const char* qual);
+static bool
+has_scalar_reductions(const int kernel)
+{
+	if(!has_optimization_info()) return false;
+	const size_t n_reals = count_variables(REAL_STR,OUTPUT_STR);
+	for(size_t i = 0; i < n_reals; ++i)
+		if(reduced_reals[i + n_reals*kernel]) return true;
+	const size_t n_ints = count_variables(INT_STR,OUTPUT_STR);
+	for(size_t i = 0; i < n_ints; ++i)
+		if(reduced_ints[i + n_ints*kernel]) return true;
+	if(AC_DOUBLE_PRECISION)
+	{
+		const size_t n_floats = count_variables(FLOAT_STR,OUTPUT_STR);
+		for(size_t i = 0; i < n_floats; ++i)
+			if(reduced_floats[i + n_floats*kernel]) return true;
+	}
+	return false;
+}
+static bool
+writes_fields(const int kernel)
+{
+	if(!has_optimization_info()) return true;
+	for(size_t field_index = 0; field_index < num_fields; ++field_index)
+		if(written_fields[field_index + num_fields*kernel]) return true;
+	return false;
+}
+//TP: a kernel that only performs scalar reductions (writes no fields)
+static bool
+is_pure_scalar_reduce_kernel(const int kernel)
+{
+	return has_scalar_reductions(kernel) && !writes_fields(kernel);
+}
+//NOTE: has to be kept in sync with kernel_has_block_loops in mem_access_helper_funcs.h
 bool
 has_block_loops(const int kernel)
 {
-	return has_profile_reductions(kernel);
+	return has_profile_reductions(kernel) || is_pure_scalar_reduce_kernel(kernel);
 }
 
 static size_t
