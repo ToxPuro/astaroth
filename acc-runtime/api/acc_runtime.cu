@@ -47,8 +47,9 @@
 // clang-format on
 
 typedef void (*Kernel)(const int3, const int3, DeviceVertexBufferArray vba);
+//TP: has to be the same as for the kernels, otherwise the launch bound variants they have are silently never launched
 #ifndef AC_LAUNCH_BOUND_VARIANTS
-#define AC_LAUNCH_BOUND_VARIANTS 0
+#error "AC_LAUNCH_BOUND_VARIANTS is not defined, see acc-runtime/api/CMakeLists.txt"
 #endif
 
 // clang-format off
@@ -238,25 +239,30 @@ typedef struct {
   AcKernel kernel;
   int3 dims;
   dim3 tpb;
-  //TP: the maximum threads per block (__launch_bounds__) of the variant of the kernel to launch, 0 for the default kernel
-  //    (see AC_LAUNCH_BOUND_VARIANTS). Autotuned together with tpb
+  //TP: the maximum threads per block (__launch_bounds__) the launched kernel is compiled with: one of the launch bound
+  //    variants (see AC_LAUNCH_BOUND_VARIANTS) or the one of the default kernel. Autotuned together with tpb
   int launch_bound;
 } TBConfig;
 
-//TP: the launch bound of the kernel variant launched with blocks of tpb_volume threads if requested_launch_bound is given (>0)
-//    or the smallest variant the block fits in, which leaves the most registers to the kernel.
-//    0 means the default kernel (no variants or none fits)
+//TP: the launch bound of the default kernel (KERNEL_PREFIX): MAX_THREADS_PER_BLOCK, without it the most the device allows
+static int
+get_default_launch_bound()
+{
+  return MAX_THREADS_PER_BLOCK ? MAX_THREADS_PER_BLOCK : get_device_prop().maxThreadsPerBlock;
+}
+
+//TP: the launch bound of the kernel launched with blocks of tpb_volume threads: requested_launch_bound if given (>0),
+//    else the smallest variant the block fits in, which leaves the most registers to the kernel, else the default kernel
 static int
 get_launch_bound(const int requested_launch_bound, const size_t tpb_volume)
 {
-#if AC_LAUNCH_BOUND_VARIANTS
   if (requested_launch_bound > 0) return requested_launch_bound;
+#if AC_LAUNCH_BOUND_VARIANTS
   for (int b = 0; b < AC_NUM_LAUNCH_BOUND_VARIANTS; ++b)
     if ((size_t)ac_launch_bounds[b] >= tpb_volume) return ac_launch_bounds[b];
 #endif
-  (void)requested_launch_bound;
   (void)tpb_volume;
-  return 0;
+  return get_default_launch_bound();
 }
 
 static int
@@ -639,13 +645,16 @@ acReadOptimTBConfigs(const Volume block_factors_volume)
   for (int i = 0; i < n_entries; ++i)
   {
 	  string_vec entry = entries[i];
-	  //TP: entries from before the BlockFactorsAutotuned column (17) and the LaunchBound column (18) were added have 17 columns, the ones between 18
-	  if (entry.size >= 17 && entry.size <= 19)
+	  //TP: the header line (### Implementation,Enum,... ###) is not an entry
+	  const bool header = entry.size > 0 && strstr(entry.data[0],"###") != NULL;
+	  //TP: entries from before the BlockFactorsAutotuned column (17) and the LaunchBound column (18) were added have 17 columns,
+	  //    the ones without the LaunchBound column 18. Both were measured with the default kernel
+	  if (!header && entry.size >= 17 && entry.size <= 19)
       	  {
-	     const int launch_bound = entry.size == 19 ? atoi(entry.data[18]) : 0;
-	     //TP: an entry for a launch bound variant that is not compiled (or for the default kernel when the variants are)
-	     //    can not be used: its tpb might not even be launchable with the kernels that are
-	     const bool launch_bound_available = AC_LAUNCH_BOUND_VARIANTS ? get_launch_bound_index(launch_bound) >= 0 : launch_bound == 0;
+	     const int launch_bound = entry.size == 19 ? atoi(entry.data[18]) : get_default_launch_bound();
+	     //TP: an entry for a kernel with a launch bound that is not compiled can not be used:
+	     //    its tpb might not even be launchable with the kernels that are
+	     const bool launch_bound_available = launch_bound == get_default_launch_bound() || get_launch_bound_index(launch_bound) >= 0;
       	     int kernel_index  = atoi(entry.data[1]);
       	     int3 read_dims = {atoi(entry.data[2]), atoi(entry.data[3]), atoi(entry.data[4])};
       	     int3 tpb = {atoi(entry.data[5]), atoi(entry.data[6]), atoi(entry.data[7])};
@@ -872,7 +881,7 @@ get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVe
 }
 #endif
 
-//TP: requested_launch_bound: the launch bound variant to launch, 0 to choose it by tpb (see get_launch_bound)
+//TP: requested_launch_bound: the launch bound of the kernel to launch, 0 to choose it by tpb (see get_launch_bound)
 static AcResult
 launch_kernel_base(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const dim3 bpg, const dim3 tpb, const size_t smem, const cudaStream_t stream, bool perform_error_check, const int requested_launch_bound)
 {
@@ -1514,7 +1523,7 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
     }
 #else
     samples.push_back((int3){x,y,z});
-    sample_launch_bounds.push_back(0);
+    sample_launch_bounds.push_back(get_default_launch_bound());
 #endif
   };
 
@@ -1781,7 +1790,8 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
       .kernel = kernel,
       .dims   = dims,
       .tpb    = best_measurement.tpb,
-      .launch_bound = best_measurement.launch_bound
+      //TP: the measurement does not have one if tpb was not autotuned (CPU build or set_tpb)
+      .launch_bound = get_launch_bound(best_measurement.launch_bound,best_measurement.tpb.x*best_measurement.tpb.y*best_measurement.tpb.z)
   };
   if (grid_pid == 0)
   {
@@ -1792,8 +1802,8 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
                 nz, best_measurement.tpb.x, best_measurement.tpb.y, best_measurement.tpb.z,
                 (double)best_measurement.time / num_iters);
 #else
-        //TP: the column 17 tells whether the block factors were autotuned, the last column is the launch bound (maximum threads per block)
-        //    of the kernel variant, 0 for the default kernel
+        //TP: the column 17 tells whether the block factors were autotuned, the last column is the launch bound
+        //    (maximum threads per block) the launched kernel is compiled with
         fprintf(fp, "%d, %d, %d, %d, %d, %d, %d, %d, %g, %s, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", IMPLEMENTATION, kernel, dims.x,
                 dims.y, dims.z, best_measurement.tpb.x, best_measurement.tpb.y, best_measurement.tpb.z,
                 (double)best_measurement.time / num_iters, kernel_names[kernel],
@@ -1803,7 +1813,7 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
 		,raytracing_subblock.z
 		,sparse_autotuning
 		,autotune_block_factors
-		,best_measurement.launch_bound
+		,c.launch_bound
 		);
 #endif
 	fflush(fp);

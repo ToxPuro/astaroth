@@ -22,10 +22,11 @@ add_definitions(-DAC_CONTIGUOUS_KERNELS=${CONTIGUOUS_KERNELS_VAL} -DAC_CONTIGUOU
 
 option(LAUNCH_BOUND_VARIANTS "Compiles each kernel also with __launch_bounds__ of 64, 128, 256, 512 and 1024 threads per block (the one equal to MAX_THREADS_PER_BLOCK is the default kernel) and autotunes which one to launch together with the thread block dimensions. Up to 5 times the compilation time of the kernels (10 with CONTIGUOUS_KERNELS). Ignored in the CPU build" ON)
 if(LAUNCH_BOUND_VARIANTS AND NOT CPU_BUILD)
-	add_definitions(-DAC_LAUNCH_BOUND_VARIANTS=1)
+	set(LAUNCH_BOUND_VARIANTS_VAL 1)
 else()
-	add_definitions(-DAC_LAUNCH_BOUND_VARIANTS=0)
+	set(LAUNCH_BOUND_VARIANTS_VAL 0)
 endif()
+add_definitions(-DAC_LAUNCH_BOUND_VARIANTS=${LAUNCH_BOUND_VARIANTS_VAL})
 
 if(RUNTIME_COMPILATION)
 	set(RUNTIME_COMPILATION_VAL 1)
@@ -248,7 +249,7 @@ target_include_directories(acc-runtime-headers
 target_compile_options(acc-runtime-headers INTERFACE -DIMPLEMENTATION=${IMPLEMENTATION})
 target_compile_options(acc-runtime-headers INTERFACE -DMAX_THREADS_PER_BLOCK=${MAX_THREADS_PER_BLOCK})
 #TP: acc_runtime.cu is compiled in src/core/kernels (included by kernels.cu) so add_definitions above does not reach it
-target_compile_options(acc-runtime-headers INTERFACE -DAC_CONTIGUOUS_KERNELS=${CONTIGUOUS_KERNELS_VAL} -DAC_CONTIGUOUS_KERNELS_ONLY=${CONTIGUOUS_KERNELS_ONLY_VAL})
+target_compile_options(acc-runtime-headers INTERFACE -DAC_CONTIGUOUS_KERNELS=${CONTIGUOUS_KERNELS_VAL} -DAC_CONTIGUOUS_KERNELS_ONLY=${CONTIGUOUS_KERNELS_ONLY_VAL} -DAC_LAUNCH_BOUND_VARIANTS=${LAUNCH_BOUND_VARIANTS_VAL})
 
 if(NOT RUNTIME_COMPILATION)
 	add_library(acc-runtime-driver OBJECT

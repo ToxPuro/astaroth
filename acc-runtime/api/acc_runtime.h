@@ -297,7 +297,7 @@ typedef struct {
         float time;
         dim3 tpb;
         int3 block_factor;
-        int launch_bound; //TP: the launch bound variant of the kernel, 0 for the default kernel (see AC_LAUNCH_BOUND_VARIANTS)
+        int launch_bound; //TP: the maximum threads per block (__launch_bounds__) of the launched kernel (see AC_LAUNCH_BOUND_VARIANTS), 0 if not autotuned
 } AcAutotuneMeasurement;
 
 static UNUSED int3
