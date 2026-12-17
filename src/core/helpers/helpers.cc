@@ -39,7 +39,7 @@ ac_unset_floating_point_exceptions()
 void
 ac_unset_env()
 {
-    ac_restore_floating_point_exceptions();
+    ac_unset_floating_point_exceptions();
     sigset_t unblock;
     sigemptyset(&unblock);
     sigaddset(&unblock, SIGCHLD);
@@ -56,7 +56,7 @@ ac_restore_floating_point_exceptions()
 }
 
 void
-ac_restore_env(const sigset_t old)
+ac_restore_env()
 {
     ac_restore_floating_point_exceptions();
     pthread_sigmask(SIG_SETMASK, &original_signal_bits, NULL);
