@@ -10254,6 +10254,69 @@ gen_user_kernels(const bool analysis_kernels)
     impl_prev = kernels_arr_impl;
     my_asprintf(&kernels_arr_impl, "%s};\n#endif", impl_prev);
     free(impl_prev);
+
+    //TP: the launch bound variants (see split_user_kernels): kernels_launch_bounded[b][kernel] is the kernel with
+    //    __launch_bounds__(ac_launch_bounds[b]). The one with B == MAX_THREADS_PER_BLOCK is the default kernel.
+    const int launch_bounds[] = AC_LAUNCH_BOUNDS_INITIALIZER;
+    const int num_launch_bounds = sizeof(launch_bounds)/sizeof(launch_bounds[0]);
+    impl_prev = kernels_arr_impl;
+    my_asprintf(&kernels_arr_impl, "%s\n#if AC_LAUNCH_BOUND_VARIANTS\n#define AC_NUM_LAUNCH_BOUND_VARIANTS %d\n"
+                "static const int ac_launch_bounds[AC_NUM_LAUNCH_BOUND_VARIANTS] = {", impl_prev, num_launch_bounds);
+    free(impl_prev);
+    for (int b = 0; b < num_launch_bounds; ++b) {
+      impl_prev = kernels_arr_impl;
+      my_asprintf(&kernels_arr_impl, "%s%d%s", impl_prev, launch_bounds[b], b + 1 < num_launch_bounds ? "," : "};\n");
+      free(impl_prev);
+    }
+    for (int b = 0; b < num_launch_bounds; ++b) {
+      impl_prev = kernels_arr_impl;
+      my_asprintf(&kernels_arr_impl, "%s#if MAX_THREADS_PER_BLOCK == %d\n#define AC_LB_NAME_%d(name) name\n#else\n"
+                  "#define AC_LB_NAME_%d(name) name##" LAUNCH_BOUND_KERNEL_SUFFIX "%d\n#endif\n",
+                  impl_prev, launch_bounds[b], launch_bounds[b], launch_bounds[b], launch_bounds[b]);
+      free(impl_prev);
+    }
+    for (int contiguous = 0; contiguous < 2; ++contiguous) {
+      const char* suffix = contiguous ? CONTIGUOUS_KERNEL_SUFFIX : "";
+      impl_prev = kernels_arr_impl;
+      my_asprintf(&kernels_arr_impl, "%s%s", impl_prev, contiguous ? "#if AC_CONTIGUOUS_KERNELS\n" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
+      free(impl_prev);
+      for (int b = 0; b < num_launch_bounds; ++b) {
+        for (size_t i = 0; i < num_symbols[current_nest]; ++i) {
+          if (symbol_table[i].tspecifier != KERNEL_STR)
+            continue;
+          impl_prev = kernels_arr_impl;
+          my_asprintf(&kernels_arr_impl, "%svoid __global__ AC_LB_NAME_%d(%s_%s%s)(const int3 start, const int3 end, %s vba);\n",
+                      impl_prev, launch_bounds[b], kernel_name_prefix, symbol_table[i].identifier, suffix,
+                      contiguous ? "DeviceVertexBufferArrayContiguous" : "DeviceVertexBufferArray");
+          free(impl_prev);
+        }
+      }
+      impl_prev = kernels_arr_impl;
+      my_asprintf(&kernels_arr_impl, "%sstatic const %s kernels%s_launch_bounded[AC_NUM_LAUNCH_BOUND_VARIANTS][NUM_KERNELS] = {\n",
+                  impl_prev, contiguous ? "KernelContiguous" : "Kernel", suffix);
+      free(impl_prev);
+      for (int b = 0; b < num_launch_bounds; ++b) {
+        impl_prev = kernels_arr_impl;
+        my_asprintf(&kernels_arr_impl, "%s{\n", impl_prev);
+        free(impl_prev);
+        for (size_t i = 0; i < num_symbols[current_nest]; ++i) {
+          if (symbol_table[i].tspecifier != KERNEL_STR)
+            continue;
+          impl_prev = kernels_arr_impl;
+          my_asprintf(&kernels_arr_impl, "%s  AC_LB_NAME_%d(%s_%s%s),\n", impl_prev, launch_bounds[b], kernel_name_prefix, symbol_table[i].identifier, suffix);
+          free(impl_prev);
+        }
+        impl_prev = kernels_arr_impl;
+        my_asprintf(&kernels_arr_impl, "%s},\n", impl_prev);
+        free(impl_prev);
+      }
+      impl_prev = kernels_arr_impl;
+      my_asprintf(&kernels_arr_impl, "%s};\n#endif\n", impl_prev);
+      free(impl_prev);
+    }
+    impl_prev = kernels_arr_impl;
+    my_asprintf(&kernels_arr_impl, "%s#endif\n", impl_prev);
+    free(impl_prev);
   }
 
   acc_source_add_declaration(user_kernel_declarations,

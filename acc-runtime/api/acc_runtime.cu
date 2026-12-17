@@ -47,6 +47,9 @@
 // clang-format on
 
 typedef void (*Kernel)(const int3, const int3, DeviceVertexBufferArray vba);
+#ifndef AC_LAUNCH_BOUND_VARIANTS
+#define AC_LAUNCH_BOUND_VARIANTS 0
+#endif
 
 // clang-format off
 #include "user_kernel_declarations.h"
@@ -235,7 +238,63 @@ typedef struct {
   AcKernel kernel;
   int3 dims;
   dim3 tpb;
+  //TP: the maximum threads per block (__launch_bounds__) of the variant of the kernel to launch, 0 for the default kernel
+  //    (see AC_LAUNCH_BOUND_VARIANTS). Autotuned together with tpb
+  int launch_bound;
 } TBConfig;
+
+//TP: the launch bound of the kernel variant launched with blocks of tpb_volume threads if requested_launch_bound is given (>0)
+//    or the smallest variant the block fits in, which leaves the most registers to the kernel.
+//    0 means the default kernel (no variants or none fits)
+static int
+get_launch_bound(const int requested_launch_bound, const size_t tpb_volume)
+{
+#if AC_LAUNCH_BOUND_VARIANTS
+  if (requested_launch_bound > 0) return requested_launch_bound;
+  for (int b = 0; b < AC_NUM_LAUNCH_BOUND_VARIANTS; ++b)
+    if ((size_t)ac_launch_bounds[b] >= tpb_volume) return ac_launch_bounds[b];
+#endif
+  (void)requested_launch_bound;
+  (void)tpb_volume;
+  return 0;
+}
+
+static int
+get_launch_bound_index(const int launch_bound)
+{
+#if AC_LAUNCH_BOUND_VARIANTS
+  for (int b = 0; b < AC_NUM_LAUNCH_BOUND_VARIANTS; ++b)
+    if (ac_launch_bounds[b] == launch_bound) return b;
+#endif
+  (void)launch_bound;
+  return -1;
+}
+
+#if !AC_CONTIGUOUS_KERNELS_ONLY
+static Kernel
+get_kernel_function(const AcKernel kernel, const int launch_bound)
+{
+#if AC_LAUNCH_BOUND_VARIANTS
+  const int b = get_launch_bound_index(launch_bound);
+  if (b >= 0) return kernels_launch_bounded[b][kernel];
+#endif
+  (void)launch_bound;
+  return kernels[kernel];
+}
+#endif
+
+#if AC_CONTIGUOUS_KERNELS
+static KernelContiguous
+get_kernel_function_contiguous(const AcKernel kernel, const int launch_bound)
+{
+#if AC_LAUNCH_BOUND_VARIANTS
+  const int b = get_launch_bound_index(launch_bound);
+  if (b >= 0) return kernels_contiguous_launch_bounded[b][kernel];
+#endif
+  (void)launch_bound;
+  return kernels_contiguous[kernel];
+}
+#endif
 
 static std::vector<TBConfig> tbconfigs;
 
@@ -441,9 +500,9 @@ is_valid_configuration(const Volume dims, const Volume tpb, const AcKernel kerne
 		acOccupancyMaxActiveBlocksPerMultiprocessor(
 			&maxBlocksPerSM,
 #if AC_CONTIGUOUS_KERNELS_ONLY
-			(void*)kernels_contiguous[kernel],
+			(void*)get_kernel_function_contiguous(kernel,get_launch_bound(0,tpb.x*tpb.y*tpb.z)),
 #else
-			(void*)kernels[kernel],
+			(void*)get_kernel_function(kernel,get_launch_bound(0,tpb.x*tpb.y*tpb.z)),
 #endif
 			tpb.x*tpb.y*tpb.z,
 			0
@@ -580,8 +639,13 @@ acReadOptimTBConfigs(const Volume block_factors_volume)
   for (int i = 0; i < n_entries; ++i)
   {
 	  string_vec entry = entries[i];
-	  if (entry.size == 17 || entry.size == 18)
+	  //TP: entries from before the BlockFactorsAutotuned column (17) and the LaunchBound column (18) were added have 17 columns, the ones between 18
+	  if (entry.size >= 17 && entry.size <= 19)
       	  {
+	     const int launch_bound = entry.size == 19 ? atoi(entry.data[18]) : 0;
+	     //TP: an entry for a launch bound variant that is not compiled (or for the default kernel when the variants are)
+	     //    can not be used: its tpb might not even be launchable with the kernels that are
+	     const bool launch_bound_available = AC_LAUNCH_BOUND_VARIANTS ? get_launch_bound_index(launch_bound) >= 0 : launch_bound == 0;
       	     int kernel_index  = atoi(entry.data[1]);
       	     int3 read_dims = {atoi(entry.data[2]), atoi(entry.data[3]), atoi(entry.data[4])};
       	     int3 tpb = {atoi(entry.data[5]), atoi(entry.data[6]), atoi(entry.data[7])};
@@ -590,17 +654,17 @@ acReadOptimTBConfigs(const Volume block_factors_volume)
       	     int3 read_raytracing_factors = {atoi(entry.data[13]), atoi(entry.data[14]), atoi(entry.data[15])};
 	     int  was_sparse = atoi(entry.data[16]);
 	     //TP: older files do not have the column telling whether the block factors were autotuned
-	     const bool factors_were_autotuned = entry.size == 18 && atoi(entry.data[17]);
+	     const bool factors_were_autotuned = entry.size >= 18 && atoi(entry.data[17]);
 	     const bool factors_match = autotune_block_factors ? factors_were_autotuned
 		                                               : (!factors_were_autotuned && read_block_factors == block_factors);
-      	     if (factors_match && read_raytracing_factors == raytracing_subblock && was_sparse == sparse_autotuning)
+      	     if (factors_match && read_raytracing_factors == raytracing_subblock && was_sparse == sparse_autotuning && launch_bound_available)
       	     {
 		if (autotune_block_factors && !kernel_block_factor_decided[kernel_index])
 		{
 			kernel_block_factors[kernel_index]       = read_block_factors;
 			kernel_block_factor_decided[kernel_index] = true;
 		}
-  		TBConfig c  =  (TBConfig){AcKernel(kernel_index),read_dims,(dim3){(uint32_t)tpb.x, (uint32_t)tpb.y, (uint32_t)tpb.z}};
+  		TBConfig c  =  (TBConfig){AcKernel(kernel_index),read_dims,(dim3){(uint32_t)tpb.x, (uint32_t)tpb.y, (uint32_t)tpb.z},launch_bound};
   		tbconfigs.push_back(c);
 	     }
       	  }
@@ -808,9 +872,12 @@ get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVe
 }
 #endif
 
-AcResult
-acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const dim3 bpg, const dim3 tpb, const size_t smem, const cudaStream_t stream, bool perform_error_check)
+//TP: requested_launch_bound: the launch bound variant to launch, 0 to choose it by tpb (see get_launch_bound)
+static AcResult
+launch_kernel_base(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const dim3 bpg, const dim3 tpb, const size_t smem, const cudaStream_t stream, bool perform_error_check, const int requested_launch_bound)
 {
+  const int launch_bound = get_launch_bound(requested_launch_bound,tpb.x*tpb.y*tpb.z);
+  (void)launch_bound;
   if (perform_error_check)
   {
   	catch_previous_errors_debug(kernel,"launching kernel");
@@ -843,24 +910,24 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
 	if (contiguous)
 	{
 		void* args[] = {(void*)&start,(void*)&end,(void*)&contiguous_vba};
-		ERRCHK_CUDA(acLaunchCooperativeKernel((void*)kernels_contiguous[kernel],bpg,tpb,args,smem,stream));
+		ERRCHK_CUDA(acLaunchCooperativeKernel((void*)get_kernel_function_contiguous(kernel,launch_bound),bpg,tpb,args,smem,stream));
 		return AC_SUCCESS;
 	}
 #endif
 #if !AC_CONTIGUOUS_KERNELS_ONLY
 	void* args[] = {(void*)&start,(void*)&end,(void*)&vba.on_device};
-	ERRCHK_CUDA(acLaunchCooperativeKernel((void*)kernels[kernel],bpg,tpb,args,smem,stream));
+	ERRCHK_CUDA(acLaunchCooperativeKernel((void*)get_kernel_function(kernel,launch_bound),bpg,tpb,args,smem,stream));
 #endif
   }
   else
   {
 #if AC_CONTIGUOUS_KERNELS
 	if (contiguous)
-		KERNEL_VBA_LAUNCH(kernels_contiguous[kernel],bpg,tpb,smem,stream)(start,end,contiguous_vba);
+		KERNEL_VBA_LAUNCH(get_kernel_function_contiguous(kernel,launch_bound),bpg,tpb,smem,stream)(start,end,contiguous_vba);
 	else
 #endif
 #if !AC_CONTIGUOUS_KERNELS_ONLY
-  		KERNEL_VBA_LAUNCH(kernels[kernel],bpg,tpb,smem,stream)(start,end,vba.on_device);
+  		KERNEL_VBA_LAUNCH(get_kernel_function(kernel,launch_bound),bpg,tpb,smem,stream)(start,end,vba.on_device);
 #endif
 	(void)contiguous;
 	if (perform_error_check)
@@ -869,6 +936,12 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
 	}
   }
   return AC_SUCCESS;
+}
+
+AcResult
+acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const dim3 bpg, const dim3 tpb, const size_t smem, const cudaStream_t stream, bool perform_error_check)
+{
+  return launch_kernel_base(kernel,start,end,vba,bpg,tpb,smem,stream,perform_error_check,0);
 }
 
 static const Volume 
@@ -920,7 +993,7 @@ get_kernel_dims(const AcKernel kernel, const int3 start, const int3 end)
 
 AcResult
 acLaunchKernelCommon(AcKernel kernel, const cudaStream_t stream, const int3 start, const int3 end,
-	             VertexBufferArray vba, const dim3 tpb)	
+	             VertexBufferArray vba, const dim3 tpb, const int launch_bound)
 {
   const int3 dims       = get_kernel_dims(kernel,start,end);
   set_block_factor(vba,get_kernel_block_factor(kernel));
@@ -943,7 +1016,7 @@ acLaunchKernelCommon(AcKernel kernel, const cudaStream_t stream, const int3 star
 
   if (kernel_calls_reduce[kernel]) vba.on_device.reduce_offset = reduce_offsets[kernel][start];
   // cudaFuncSetCacheConfig(kernel, cudaFuncCachePreferL1);
-  acLaunchKernelBase(kernel,start,end,vba,bpg,tpb,smem,stream,true);
+  launch_kernel_base(kernel,start,end,vba,bpg,tpb,smem,stream,true,launch_bound);
   ERRCHK_CUDA_KERNEL();
 
   last_tpb = tpb; // Note: a bit hacky way to get the tpb
@@ -956,7 +1029,7 @@ acLaunchKernelWithTPB(AcKernel kernel, const cudaStream_t stream, const Volume s
 {
   const int3 start = to_int3(start_volume);
   const int3 end   = to_int3(get_kernel_end(kernel,start_volume,end_volume));
-  return acLaunchKernelCommon(kernel,stream,start,end,vba,tpb);
+  return acLaunchKernelCommon(kernel,stream,start,end,vba,tpb,0);
 }
 
 AcResult
@@ -966,7 +1039,7 @@ acLaunchKernel(AcKernel kernel, const cudaStream_t stream, const Volume start_vo
   const int3 start = to_int3(start_volume);
   const int3 end   = to_int3(get_kernel_end(kernel,start_volume,end_volume));
   const TBConfig tbconf = getOptimalTBConfig(kernel, start, end, vba);
-  return acLaunchKernelCommon(kernel,stream,start,end,vba,tbconf.tpb);
+  return acLaunchKernelCommon(kernel,stream,start,end,vba,tbconf.tpb,tbconf.launch_bound);
 }
 
 AcResult
@@ -986,7 +1059,7 @@ acBenchmarkKernel(AcKernel kernel, const int3 start, const int3 end,
 
   // Warmup
   ERRCHK_CUDA(acEventRecord(tstart));
-  acLaunchKernelBase(kernel,start,end,vba,bpg,tpb,smem,0,false);
+  launch_kernel_base(kernel,start,end,vba,bpg,tpb,smem,0,false,tbconf.launch_bound);
   ERRCHK_CUDA(acEventRecord(tstop));
   ERRCHK_CUDA(acEventSynchronize(tstop));
   ERRCHK_CUDA_KERNEL();
@@ -994,7 +1067,7 @@ acBenchmarkKernel(AcKernel kernel, const int3 start, const int3 end,
 
   // Benchmark
   ERRCHK_CUDA(acEventRecord(tstart)); // Timing start
-  acLaunchKernelBase(kernel,start,end,vba,bpg,tpb,smem,0,false);
+  launch_kernel_base(kernel,start,end,vba,bpg,tpb,smem,0,false,tbconf.launch_bound);
   ERRCHK_CUDA(acEventRecord(tstop)); // Timing stop
   ERRCHK_CUDA(acEventSynchronize(tstop));
   ERRCHK_CUDA_KERNEL();
@@ -1330,6 +1403,7 @@ restore_written_gmem_arrays(std::vector<GmemBackup>& backups)
 typedef struct {
 	dim3 tpb;
 	int3 block_factor;
+	int launch_bound; //TP: the launch bound variant to launch (see AC_LAUNCH_BOUND_VARIANTS), 0 for the default kernel
 } AcAutotuneSample;
 
 static bool
@@ -1377,10 +1451,16 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 
   // Get device hardware information
   const auto props = get_device_prop();
+#if AC_LAUNCH_BOUND_VARIANTS
+  //TP: the blocks are launched with a variant of the kernel that allows them (see AC_LAUNCH_BOUND_VARIANTS),
+  //    so MAX_THREADS_PER_BLOCK only decides which of the variants is the default kernel
+  const int max_threads_per_block = min(props.maxThreadsPerBlock,ac_launch_bounds[AC_NUM_LAUNCH_BOUND_VARIANTS-1]);
+#else
   const int max_threads_per_block = MAX_THREADS_PER_BLOCK
                                         ? min(props.maxThreadsPerBlock,
                                               MAX_THREADS_PER_BLOCK)
                                         : props.maxThreadsPerBlock;
+#endif
   const size_t max_smem           = props.sharedMemPerBlock;
   // Old heuristic
   // for (int z = 1; z <= max_threads_per_block; ++z) {
@@ -1415,11 +1495,27 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 		            );
 
   std::vector<int3> samples{};
+  //TP: the launch bound variant for each of the samples (0: the default kernel)
+  std::vector<int> sample_launch_bounds{};
   const auto add_sample = [&](const int x, const int y, const int z)
   {
     const dim3 tpb{(unsigned int)x, (unsigned int)y, (unsigned int)z};
     if (!is_valid_configuration(to_volume(dims), to_volume(tpb),kernel)) return;
+#if AC_LAUNCH_BOUND_VARIANTS
+    //TP: every variant the block fits in: a larger launch bound than the smallest one that fits leaves less registers to the kernel
+    //    but the compiler might still do better with it. With sparse autotuning only the smallest one
+    const size_t volume = (size_t)x*y*z;
+    for (int b = 0; b < AC_NUM_LAUNCH_BOUND_VARIANTS; ++b)
+    {
+      if ((size_t)ac_launch_bounds[b] < volume || ac_launch_bounds[b] > props.maxThreadsPerBlock) continue;
+      samples.push_back((int3){x,y,z});
+      sample_launch_bounds.push_back(ac_launch_bounds[b]);
+      if (sparse_autotuning) break;
+    }
+#else
     samples.push_back((int3){x,y,z});
+    sample_launch_bounds.push_back(0);
+#endif
   };
 
   if (dims.y == 1 && dims.z == 1)
@@ -1478,8 +1574,8 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
   	ERRCHK_ALWAYS(samples.size() > 0);
   }
   std::vector<AcAutotuneSample> tpb_samples{};
-  for (const auto& sample : samples)
-	  tpb_samples.push_back((AcAutotuneSample){(dim3){(unsigned int)sample.x,(unsigned int)sample.y,(unsigned int)sample.z},block_factor});
+  for (size_t i = 0; i < samples.size(); ++i)
+	  tpb_samples.push_back((AcAutotuneSample){(dim3){(unsigned int)samples[i].x,(unsigned int)samples[i].y,(unsigned int)samples[i].z},block_factor,sample_launch_bounds[i]});
   return measure_autotune_samples(kernel,start,end,vba,num_iters,tpb_samples);
 }
 
@@ -1489,7 +1585,7 @@ measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end
   const int3 dims = get_kernel_dims(kernel,start,end);
   make_vtxbuf_input_params_safe(vba,kernel);
   const bool log = is_autotuning_logged(kernel,dims);
-  AcAutotuneMeasurement best_measurement = {INFINITY,(dim3){0,0,0},(int3){0,0,0}};
+  AcAutotuneMeasurement best_measurement = {INFINITY,(dim3){0,0,0},(int3){0,0,0},0};
   size_t counter  = 0;
   size_t start_samples{};
   size_t end_samples{};
@@ -1539,6 +1635,7 @@ measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end
   for (size_t sample  = start_samples; sample < end_samples; ++sample)
   {
         const dim3 tpb = samples[sample].tpb;
+        const int launch_bound = samples[sample].launch_bound;
 	set_block_factor(vba,samples[sample].block_factor);
         const dim3 bpg    = to_dim3(
                                 get_bpg(to_volume(dims),kernel,vba.on_device.block_factor,
@@ -1562,12 +1659,12 @@ measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end
         ERRCHK_CUDA(acEventCreate(&tstart));
         ERRCHK_CUDA(acEventCreate(&tstop));
 
-        acLaunchKernelBase(kernel,start,end,vba,bpg,tpb,smem,0,false);
+        launch_kernel_base(kernel,start,end,vba,bpg,tpb,smem,0,false,launch_bound);
         ERRCHK_CUDA_ALWAYS(acDeviceSynchronize());
         ERRCHK_CUDA(acEventRecord(tstart)); // Timing start
         for (int i = 0; i < num_iters; ++i)
 	{
-        	acLaunchKernelBase(kernel,start,end,vba,bpg,tpb,smem,0,false);
+        	launch_kernel_base(kernel,start,end,vba,bpg,tpb,smem,0,false,launch_bound);
 	}
         ERRCHK_CUDA(acEventRecord(tstop)); // Timing stop
         ERRCHK_CUDA(acEventSynchronize(tstop));
@@ -1597,6 +1694,7 @@ measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end
           best_measurement.time = milliseconds;
           best_measurement.tpb = tpb;
           best_measurement.block_factor = samples[sample].block_factor;
+          best_measurement.launch_bound = launch_bound;
         }
 
         // printf("Auto-optimizing... Current tpb: (%d, %d, %d), time %f ms\n",
@@ -1624,13 +1722,13 @@ should_autotune_block_factor(const AcKernel kernel)
 }
 
 static std::vector<AcAutotuneSample>
-get_block_factor_samples(const int3 dims, const dim3 tpb)
+get_block_factor_samples(const int3 dims, const dim3 tpb, const int launch_bound)
 {
   //TP: x is kept 1 to ease warp reductions (see acHostUpdateParams)
   std::vector<AcAutotuneSample> res{};
   for (int z = 1; z <= max(dims.z,1); z *= 2)
 	  for (int y = 1; y <= max(dims.y,1); y *= 2)
-		  res.push_back((AcAutotuneSample){tpb,(int3){1,y,z}});
+		  res.push_back((AcAutotuneSample){tpb,(int3){1,y,z},launch_bound});
   return res;
 }
 
@@ -1662,7 +1760,7 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
 	if (found_tpb)
 	{
 		//TP: search the factors with the tpb found for the default factor and retune the tpb if a better factor is found
-		const AcAutotuneMeasurement best_factor = measure_autotune_samples(kernel,start,end,vba,num_iters,get_block_factor_samples(dims,best_measurement.tpb));
+		const AcAutotuneMeasurement best_factor = measure_autotune_samples(kernel,start,end,vba,num_iters,get_block_factor_samples(dims,best_measurement.tpb,best_measurement.launch_bound));
 		if (best_factor.time < best_measurement.time && !(best_factor.block_factor == block_factor))
 		{
 			block_factor = best_factor.block_factor;
@@ -1682,7 +1780,8 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
   const TBConfig c = {
       .kernel = kernel,
       .dims   = dims,
-      .tpb    = best_measurement.tpb
+      .tpb    = best_measurement.tpb,
+      .launch_bound = best_measurement.launch_bound
   };
   if (grid_pid == 0)
   {
@@ -1693,7 +1792,9 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
                 nz, best_measurement.tpb.x, best_measurement.tpb.y, best_measurement.tpb.z,
                 (double)best_measurement.time / num_iters);
 #else
-        fprintf(fp, "%d, %d, %d, %d, %d, %d, %d, %d, %g, %s, %d, %d, %d, %d, %d, %d, %d, %d\n", IMPLEMENTATION, kernel, dims.x,
+        //TP: the column 17 tells whether the block factors were autotuned, the last column is the launch bound (maximum threads per block)
+        //    of the kernel variant, 0 for the default kernel
+        fprintf(fp, "%d, %d, %d, %d, %d, %d, %d, %d, %g, %s, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", IMPLEMENTATION, kernel, dims.x,
                 dims.y, dims.z, best_measurement.tpb.x, best_measurement.tpb.y, best_measurement.tpb.z,
                 (double)best_measurement.time / num_iters, kernel_names[kernel],
 		block_factor.x,block_factor.y,block_factor.z
@@ -1702,6 +1803,7 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
 		,raytracing_subblock.z
 		,sparse_autotuning
 		,autotune_block_factors
+		,best_measurement.launch_bound
 		);
 #endif
 	fflush(fp);

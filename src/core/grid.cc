@@ -818,19 +818,20 @@ grid_gather_best_measurement(const AcAutotuneMeasurement local_best)
 {
         ERRCHK_ALWAYS(grid.initialized);
         std::vector<float> time_buffer(ac_nprocs());
-        //TP: tpb and block factor packed together
-        constexpr int n_ints = 6;
+        //TP: tpb, block factor and launch bound packed together
+        constexpr int n_ints = 7;
         std::vector<int> config_buffer(n_ints*ac_nprocs());
         const int local_config[n_ints] =
         {
                 (int)local_best.tpb.x,(int)local_best.tpb.y,(int)local_best.tpb.z,
-                local_best.block_factor.x,local_best.block_factor.y,local_best.block_factor.z
+                local_best.block_factor.x,local_best.block_factor.y,local_best.block_factor.z,
+                local_best.launch_bound
         };
         MPI_Gather(local_config,n_ints,MPI_INT,config_buffer.data(),n_ints,MPI_INT,0,astaroth_comm);
         MPI_Gather(&local_best.time,1,MPI_FLOAT,time_buffer.data(),1,MPI_FLOAT,0,astaroth_comm);
 
         float best_time = INFINITY;
-        int best_config[n_ints] = {0,0,0,0,0,0};
+        int best_config[n_ints] = {0,0,0,0,0,0,0};
         if(ac_pid() == 0)
         {
                 best_time = time_buffer[0];
@@ -850,6 +851,7 @@ grid_gather_best_measurement(const AcAutotuneMeasurement local_best)
         res.time = best_time;
         res.tpb  = dim3{(unsigned int)best_config[0],(unsigned int)best_config[1],(unsigned int)best_config[2]};
         res.block_factor = (int3){best_config[3],best_config[4],best_config[5]};
+        res.launch_bound = best_config[6];
 	return res;
 }
 static void

@@ -1161,6 +1161,9 @@ free_kernel_constants(kernel_constants_info* info)
 //        template <typename AcVbaT> static __device__ __forceinline__ void KERNEL_foo_ac_body(..., const AcVbaT& vba){body}
 //    The body does not need to change since vba.in[f] / vba.out[f] work for both VBA types
 //    (AcContiguousFieldPointers has operator[]).
+//    With AC_LAUNCH_BOUND_VARIANTS the same body is also wrapped in kernels with __launch_bounds__(B) for each B in
+//    AC_LAUNCH_BOUNDS (KERNEL_foo_lbB and KERNEL_foo_contiguous_lbB), from which the autotuner picks per launch.
+//    For B == MAX_THREADS_PER_BLOCK the default wrapper is used instead (see AC_LB_NAME_B in user_kernel_declarations.h).
 //    Writes everything up to the opening brace of the body to stream and returns the position of the brace,
 //    or writes nothing and returns start if the header does not have the expected form.
 static const char*
@@ -1195,18 +1198,26 @@ write_kernel_header_with_contiguous_variant(FILE* stream, const char* start, con
 
   const int name_len = (int)(name_end - name_begin);
   const char* body_params = "(const int3 start, const int3 end, const AcVbaT& vba)";
-  fprintf(stream, "#if AC_CONTIGUOUS_KERNELS\n");
+  fprintf(stream, "#if AC_CONTIGUOUS_KERNELS || AC_LAUNCH_BOUND_VARIANTS\n");
   fprintf(stream, "template <typename AcVbaT> static __device__ __forceinline__ void %.*s_ac_body%s;\n",
           name_len, name_begin, body_params);
-  //TP: with AC_CONTIGUOUS_KERNELS_ONLY only the contiguous variant is compiled
-  fprintf(stream, "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
-  fprintf(stream, "%s%.*s(const int3 start, const int3 end, DeviceVertexBufferArray vba)"
-                  "{%.*s_ac_body(start,end,vba);}\n",
-          KERNEL_PREFIX, name_len, name_begin, name_len, name_begin);
-  fprintf(stream, "#endif\n");
-  fprintf(stream, "%s%.*s" CONTIGUOUS_KERNEL_SUFFIX "(const int3 start, const int3 end, DeviceVertexBufferArrayContiguous vba)"
-                  "{%.*s_ac_body(start,end,vba);}\n",
-          KERNEL_PREFIX, name_len, name_begin, name_len, name_begin);
+  const int launch_bounds[] = AC_LAUNCH_BOUNDS_INITIALIZER;
+  for (int contiguous = 0; contiguous < 2; ++contiguous) {
+    const char* suffix = contiguous ? CONTIGUOUS_KERNEL_SUFFIX : "";
+    const char* vba_type = contiguous ? "DeviceVertexBufferArrayContiguous" : "DeviceVertexBufferArray";
+    //TP: with AC_CONTIGUOUS_KERNELS_ONLY only the contiguous variant is compiled
+    fprintf(stream, contiguous ? "#if AC_CONTIGUOUS_KERNELS\n" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
+    fprintf(stream, "%s%.*s%s(const int3 start, const int3 end, %s vba)"
+                    "{%.*s_ac_body(start,end,vba);}\n",
+            KERNEL_PREFIX, name_len, name_begin, suffix, vba_type, name_len, name_begin);
+    for (size_t b = 0; b < sizeof(launch_bounds)/sizeof(launch_bounds[0]); ++b) {
+      fprintf(stream, "#if AC_LAUNCH_BOUND_VARIANTS && MAX_THREADS_PER_BLOCK != %d\n"
+                      "__global__ void __launch_bounds__(%d) %.*s%s" LAUNCH_BOUND_KERNEL_SUFFIX "%d(const int3 start, const int3 end, %s vba)"
+                      "{%.*s_ac_body(start,end,vba);}\n#endif\n",
+              launch_bounds[b], launch_bounds[b], name_len, name_begin, suffix, launch_bounds[b], vba_type, name_len, name_begin);
+    }
+    fprintf(stream, "#endif\n");
+  }
   fprintf(stream, "template <typename AcVbaT> static __device__ __forceinline__ void %.*s_ac_body%s\n",
           name_len, name_begin, body_params);
   fprintf(stream, "#else\n%.*s\n#endif\n", (int)(brace - start), start);
@@ -1313,7 +1324,7 @@ split_user_kernels(int num_output_kernel_files)
     if (body_start == kernel_starts[k])
     {
       fprintf(stderr, "AC WARNING: could not generate the contiguous variant of the kernel starting with: %.120s\n", kernel_starts[k]);
-      fprintf(stream, "#if AC_CONTIGUOUS_KERNELS_ONLY\n#error \"AC_CONTIGUOUS_KERNELS_ONLY: could not generate the contiguous variant of a kernel, see the acc warnings\"\n#endif\n");
+      fprintf(stream, "#if AC_CONTIGUOUS_KERNELS || AC_LAUNCH_BOUND_VARIANTS\n#error \"could not generate the contiguous and launch bound variants of a kernel, see the acc warnings\"\n#endif\n");
     }
 
     if (prune_constants)

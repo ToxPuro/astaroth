@@ -50,6 +50,10 @@ static unsigned long
 #define KERNEL_PREFIX "__global__ void \n#if MAX_THREADS_PER_BLOCK\n__launch_bounds__(MAX_THREADS_PER_BLOCK)\n#endif\n"
 //TP: suffix of the kernel variants taking DeviceVertexBufferArrayContiguous (generated in split_user_kernels)
 #define CONTIGUOUS_KERNEL_SUFFIX "_contiguous"
+//TP: the maximum threads per block of the launch bound variants of the kernels (AC_LAUNCH_BOUND_VARIANTS, generated in split_user_kernels)
+//    and their suffix: KERNEL_foo_lb256 is KERNEL_foo with __launch_bounds__(256)
+#define AC_LAUNCH_BOUNDS_INITIALIZER {64,128,256,512,1024}
+#define LAUNCH_BOUND_KERNEL_SUFFIX "_lb"
 static const char*
 fatal(const char* format, ...)
 {

@@ -20,6 +20,13 @@ else()
 endif()
 add_definitions(-DAC_CONTIGUOUS_KERNELS=${CONTIGUOUS_KERNELS_VAL} -DAC_CONTIGUOUS_KERNELS_ONLY=${CONTIGUOUS_KERNELS_ONLY_VAL})
 
+option(LAUNCH_BOUND_VARIANTS "Compiles each kernel also with __launch_bounds__ of 64, 128, 256, 512 and 1024 threads per block (the one equal to MAX_THREADS_PER_BLOCK is the default kernel) and autotunes which one to launch together with the thread block dimensions. Up to 5 times the compilation time of the kernels (10 with CONTIGUOUS_KERNELS). Ignored in the CPU build" ON)
+if(LAUNCH_BOUND_VARIANTS AND NOT CPU_BUILD)
+	add_definitions(-DAC_LAUNCH_BOUND_VARIANTS=1)
+else()
+	add_definitions(-DAC_LAUNCH_BOUND_VARIANTS=0)
+endif()
+
 if(RUNTIME_COMPILATION)
 	set(RUNTIME_COMPILATION_VAL 1)
 else()
