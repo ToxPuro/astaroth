@@ -1,5 +1,7 @@
 var NAVTREEINDEX4 =
 {
+"hip_8h.html#ac39706093bc32338cbc3e0520d0a2021":[5,0,0,1,10,8],
+"hip_8h.html#ac71823e8c38c558582f2b19a3045dc28":[5,0,0,1,10,4],
 "hip_8h.html#ace2b992d1816a4110034000e2b3a2ba4":[5,0,0,1,10,71],
 "hip_8h.html#ad08e2e2e1ad195744274a4baa8f9aa1c":[5,0,0,1,10,17],
 "hip_8h.html#ad1c0943fb9beef6cd8d4b75e1d46eb5d":[5,0,0,1,10,3],
@@ -247,7 +249,5 @@ var NAVTREEINDEX4 =
 "structAcCompInfoHasDefaultValue.html":[4,0,6],
 "structAcCompInfoLoaded.html":[4,0,7],
 "structAcDeviceKernelOutput.html":[4,0,8],
-"structAcGridInfo.html":[4,0,9],
-"structAcGridInfo.html#aa64b4a5ffc1f0602038d1ac0a4b01f71":[4,0,9,1],
-"structAcGridInfo.html#abb4e6ace4ec5c96bc874579dbaf3fd6e":[4,0,9,0]
+"structAcGridInfo.html":[4,0,9]
 };

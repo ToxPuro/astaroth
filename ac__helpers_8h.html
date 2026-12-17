@@ -154,7 +154,9 @@ Functions</h2></td></tr>
 <tr class="memitem:ac8e0ea24e0c0b588bec3309acf075c64" id="r_ac8e0ea24e0c0b588bec3309acf075c64"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ac8e0ea24e0c0b588bec3309acf075c64">ac_mpi_bcast</a> (int *res, const <a class="el" href="structAcMeshInfo.html">AcMeshInfo</a> info)</td></tr>
 <tr class="memitem:a43c3f40f998d01c627f16a5a5621c7a4" id="r_a43c3f40f998d01c627f16a5a5621c7a4"><td class="memItemLeft" align="right" valign="top">int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a43c3f40f998d01c627f16a5a5621c7a4">ac_mpi_rank</a> (const <a class="el" href="structAcMeshInfo.html">AcMeshInfo</a> info)</td></tr>
 <tr class="memitem:a7c6ab8b7e22881f7f10b36ba56ee50d7" id="r_a7c6ab8b7e22881f7f10b36ba56ee50d7"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a7c6ab8b7e22881f7f10b36ba56ee50d7">ac_mpi_root</a> (const <a class="el" href="structAcMeshInfo.html">AcMeshInfo</a> info)</td></tr>
+<tr class="memitem:aac7e18d46baa85370c81a5a0b70a6cdc" id="r_aac7e18d46baa85370c81a5a0b70a6cdc"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aac7e18d46baa85370c81a5a0b70a6cdc">ac_restore_env</a> ()</td></tr>
 <tr class="memitem:a19f3229f04326d2099866276eae57111" id="r_a19f3229f04326d2099866276eae57111"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a19f3229f04326d2099866276eae57111">ac_restore_floating_point_exceptions</a> ()</td></tr>
+<tr class="memitem:abaedbadefdec7a9e01b9d5c8fa6e6ad5" id="r_abaedbadefdec7a9e01b9d5c8fa6e6ad5"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#abaedbadefdec7a9e01b9d5c8fa6e6ad5">ac_unset_env</a> ()</td></tr>
 <tr class="memitem:a6deb305065f97cd74dec1550a130cc16" id="r_a6deb305065f97cd74dec1550a130cc16"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a6deb305065f97cd74dec1550a130cc16">ac_unset_floating_point_exceptions</a> ()</td></tr>
 <tr class="memitem:a7cd94d3ecf2ae6715a356165a5637ed4" id="r_a7cd94d3ecf2ae6715a356165a5637ed4"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a7cd94d3ecf2ae6715a356165a5637ed4">acDeviceResize</a> (void **dst, const size_t old_bytes, const size_t new_bytes)</td></tr>
 <tr class="memitem:a582d9cd602d04eed4a2c8e5f4a26d0e7" id="r_a582d9cd602d04eed4a2c8e5f4a26d0e7"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a582d9cd602d04eed4a2c8e5f4a26d0e7">acGetAmountOfDeviceMemoryFree</a> ()</td></tr>
@@ -243,6 +245,23 @@ Functions</h2></td></tr>
 
 </div>
 </div>
+<a id="aac7e18d46baa85370c81a5a0b70a6cdc" name="aac7e18d46baa85370c81a5a0b70a6cdc"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aac7e18d46baa85370c81a5a0b70a6cdc">&#9670;&#160;</a></span>ac_restore_env()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void ac_restore_env </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
 <a id="a19f3229f04326d2099866276eae57111" name="a19f3229f04326d2099866276eae57111"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a19f3229f04326d2099866276eae57111">&#9670;&#160;</a></span>ac_restore_floating_point_exceptions()</h2>
 
@@ -251,6 +270,23 @@ Functions</h2></td></tr>
       <table class="memname">
         <tr>
           <td class="memname">void ac_restore_floating_point_exceptions </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="abaedbadefdec7a9e01b9d5c8fa6e6ad5" name="abaedbadefdec7a9e01b9d5c8fa6e6ad5"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#abaedbadefdec7a9e01b9d5c8fa6e6ad5">&#9670;&#160;</a></span>ac_unset_env()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void ac_unset_env </td>
           <td>(</td>
           <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
           <td></td>
