@@ -11685,7 +11685,14 @@ gen_constexpr_in_func(ASTNode* node, const bool gen_mem_accesses, const struct h
 			}
 			else
 			{
-	  	        	astnode_sprintf(tspec->lhs," constexpr %s",tspec->lhs->buffer);
+				//TP: a constexpr reference can not bind to a temporary (e.g. the reference the inliner declares for a return value
+				//    that turned out to be constant): a constexpr value is what is wanted anyways
+				const char* type = tspec->lhs->buffer;
+				const size_t len = strlen(type);
+				if(len && type[len-1] == '&')
+	  	        		astnode_sprintf(tspec->lhs," constexpr %.*s",(int)(len-1),type);
+				else
+	  	        		astnode_sprintf(tspec->lhs," constexpr %s",type);
 			}
 	  	}
 	  }
