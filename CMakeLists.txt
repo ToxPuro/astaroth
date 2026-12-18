@@ -96,7 +96,7 @@ macro(target_needs_separable_compilation target)
 endmacro()
 
 macro(target_needs_device_side_linking target)
-    target_link_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:HIP>:-fgpu-rdc>)
+    target_link_options(${target} PRIVATE $<$<LINK_LANGUAGE:HIP>:-fgpu-rdc>)
     set_target_properties(
         ${target}
         PROPERTIES
@@ -206,6 +206,7 @@ elseif (NOT CPU_BUILD AND (USE_HIP OR HIP_FOUND))
         NOT (${HIP_VERSION} VERSION_GREATER "6.2.99" AND ${HIP_VERSION} VERSION_LESS "6.4")
     )
         add_compile_options($<$<COMPILE_LANGUAGE:HIP>:--offload-new-driver>)
+        set(AC_HIP_OFFLOAD_NEW_DRIVER ON)
     endif()
 
     add_compile_options(

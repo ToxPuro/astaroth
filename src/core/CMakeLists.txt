@@ -157,6 +157,19 @@ set_target_properties(
         POSITION_INDEPENDENT_CODE ON
 )
 target_needs_device_side_linking(astaroth_core)
+# A static archive is never linked itself, so the HIP device-side link of the
+# relocatable device code (-fgpu-rdc) has to happen when the final executable
+# is linked. Without it the old offload driver (e.g. ROCm 6.3 on LUMI) leaves
+# __hip_fatbin_<hash> / __hip_gpubin_handle_<hash> undefined.
+if (USE_HIP AND NOT CPU_BUILD AND NOT BUILD_SHARED_LIBS)
+    set(AC_HIP_OFFLOAD_ARCH_FLAGS ${CMAKE_HIP_ARCHITECTURES})
+    list(TRANSFORM AC_HIP_OFFLOAD_ARCH_FLAGS PREPEND "--offload-arch=")
+    # The device link has to use the same offload driver as the compilation
+    if (AC_HIP_OFFLOAD_NEW_DRIVER)
+        list(APPEND AC_HIP_OFFLOAD_ARCH_FLAGS --offload-new-driver)
+    endif()
+    target_link_options(astaroth_core INTERFACE -fgpu-rdc --hip-link ${AC_HIP_OFFLOAD_ARCH_FLAGS})
+endif()
 target_link_libraries(
     astaroth_core
     PUBLIC
