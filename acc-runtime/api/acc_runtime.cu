@@ -1516,7 +1516,8 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 	  {
 		  (float)1.0,
 	          (dim3){1,1,1},
-		  block_factor
+		  block_factor,
+		  0 //The default kernel, launch bound variants are only picked by autotuning
 	  };
   }
   if(set_tpb != (int3){0,0,0})
@@ -1525,7 +1526,8 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 	  {
 		  (float)1.0,
 	          (dim3){(uint32_t)set_tpb.x,(uint32_t)set_tpb.y,(uint32_t)set_tpb.z},
-		  block_factor
+		  block_factor,
+		  0 //The default kernel, launch bound variants are only picked by autotuning
 	  };
   }
   const int3 dims = get_kernel_dims(kernel,start,end);
