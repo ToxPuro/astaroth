@@ -1059,19 +1059,19 @@ Kernel singlepass_solve_step2() {
 #if LTFM
 Kernel init_profiles() {
     for i in PROFILE_Umean_x:PROFILE_Umean_x+NUM_PROFILES {
-        write(i, 0)
+        write(Profile<Z>(i), 0.0)
     }
 }
 
 Kernel diff_profiles() {
     for i in PROFILE_Umean_x:PROFILE_Umean_x+NUM_PROFILES {
-        write(i, derz(i))
+        write(Profile<Z>(i), derz(i))
     }
 }
 
 Kernel diff2_profiles() {
     for i in PROFILE_Umean_x:PROFILE_Umean_x+NUM_PROFILES {
-        write(i, derzz(i))
+        write(Profile<Z>(i), derzz(i))
     }
 }
 #endif
@@ -1083,17 +1083,18 @@ Kernel randomize() {
 
     for field in 0:NUM_FIELDS+NUM_PROFILES {
         r = 2.0 * rand_uniform() - 1.0
-        write(field, AC_rng_scale * r)
+        write(Field(field), AC_rng_scale * r)
     }
 }
 
 Kernel average_hydro() {
-    for field in 0+VTXBUF_LNRHO:VTXBUF_LNRHO+8 {
+    for f in 0+VTXBUF_LNRHO:VTXBUF_LNRHO+8 {
+        field = Field(f)
         result = 0.0
         for k in -3:4 {
             for j in -3:4 {
                 for i in -3:4 {
-                    result = result + (1. / 343.) * FIELD_IN[field][IDX(vertexIdx.x + i, vertexIdx.y + j, vertexIdx.z + k)]
+                    result = result + (1. / 343.) * field[IDX(vertexIdx.x + i, vertexIdx.y + j, vertexIdx.z + k)]
                 }
             }
         }
@@ -1111,6 +1112,6 @@ Kernel average_tfm() {
                 }
             }
         }
-        write(field, result)
+        write(Field(field), result)
     }
 }
