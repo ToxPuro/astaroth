@@ -5202,7 +5202,7 @@ assume_parse_unary(assume_parser* p)
 	if(assume_accept(p,"!"))
 	{
 		const assume_value v = assume_parse_unary(p);
-		return (assume_value){v.known,!v.val};
+		return (assume_value){v.known,v.val == 0 ? 1.0 : 0.0};
 	}
 	if(assume_accept(p,"-"))
 	{
@@ -5274,7 +5274,7 @@ assume_parse_and(assume_parser* p)
 	{
 		const assume_value rhs = assume_parse_cmp(p);
 		//TP: false && unknown is false
-		if((res.known && !res.val) || (rhs.known && !rhs.val)) res = (assume_value){true,0};
+		if((res.known && res.val == 0) || (rhs.known && rhs.val == 0)) res = (assume_value){true,0};
 		else res = (assume_value){res.known && rhs.known,1};
 	}
 	return res;
@@ -5287,7 +5287,7 @@ assume_parse_or(assume_parser* p)
 	{
 		const assume_value rhs = assume_parse_and(p);
 		//TP: true || unknown is true
-		if((res.known && res.val) || (rhs.known && rhs.val)) res = (assume_value){true,1};
+		if((res.known && res.val != 0) || (rhs.known && rhs.val != 0)) res = (assume_value){true,1};
 		else res = (assume_value){res.known && rhs.known,0};
 	}
 	return res;
@@ -5362,7 +5362,7 @@ gen_assume_exclusions(const param_combinations combinations, const string_vec us
 		{
 			if(assume_kernels.data[j] != kernel_name) continue;
 			const assume_value res = assume_eval_str(assume_exprs.data[j],&names,&vals,0);
-			if(res.known && !res.val)
+			if(res.known && res.val == 0)
 			{
 				push(&assume_excluded_kernels,sprintf_intern("%s___optimized_%d",kernel_name,i));
 				++num_excluded;
