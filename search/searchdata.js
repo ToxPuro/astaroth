@@ -3,7 +3,7 @@ var indexSectionsWithContent =
   0: "0123456789_abcdefghiklmnopqrstuvwxyz",
   1: "acdefghiklnopstv",
   2: "3acdefghilmprstuvw",
-  3: "_acdghiklmnprstuvw",
+  3: "_acdfghiklmnprstuvw",
   4: "_abcdefghiklmnoprstuvwxyz",
   5: "adhklnst",
   6: "ailnprs",

@@ -9,5 +9,6 @@ var structVertexBufferArray =
     [ "profile_counts", "structVertexBufferArray.html#a1da7caed50469a734097241d63b7498d", null ],
     [ "profile_dims", "structVertexBufferArray.html#a88819d76238bfef598a53f0fc95a03e3", null ],
     [ "profile_reduce_buffers", "structVertexBufferArray.html#ab1225b9bf0b7e6b73ab88dd1bafde5d3", null ],
-    [ "scratchpad_states", "structVertexBufferArray.html#abad7ee4f5d2a0f3323b2b5a8093370cb", null ]
+    [ "scratchpad_states", "structVertexBufferArray.html#abad7ee4f5d2a0f3323b2b5a8093370cb", null ],
+    [ "use_contiguous_kernels", "structVertexBufferArray.html#a533a543027711cb85cbab4569ecae8af", null ]
 ];

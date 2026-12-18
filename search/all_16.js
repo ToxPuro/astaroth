@@ -29,10 +29,11 @@ var searchData=
   ['meshes_26',['Meshes',['../md_doc_2Astaroth__API__specification__and__user__manual_2API__specification__and__user__manual.html#autotoc_md84',1,'']]],
   ['migrated_5fvia_27',['migrated_via',['../structParticleSet.html#a1f9657ed0ef1e73754a646cbfe0c6e82',1,'ParticleSet']]],
   ['min_28',['min',['../structfacet__class__range.html#a8c4935743d02318de67c0bf4e933f648',1,'facet_class_range']]],
-  ['minimum_5fmagnitude_29',['minimum_magnitude',['../structError.html#aa30ca34d53e8032db1905faaed8901c4',1,'Error']]],
-  ['model_30',['model',['../structError.html#adfccb9f79211ac3ba36bfc2a58f91743',1,'Error']]],
-  ['modified_20source_20versions_31',['5. Conveying Modified Source Versions.',['../md_LICENCE.html#autotoc_md32',1,'']]],
-  ['module_32',['Standalone Module',['../index.html#autotoc_md9',1,'']]],
-  ['mpi_33',['MPI',['../index.html#autotoc_md7',1,'']]],
-  ['multi_20gpu_20library_20for_20stencil_20computations_34',['Astaroth - A Scalable Multi-GPU Library for Stencil Computations',['../index.html',1,'']]]
+  ['min_5fpreloads_5fsaved_5fby_5frolled_5floop_29',['MIN_PRELOADS_SAVED_BY_ROLLED_LOOP',['../loop__hoisting_8h.html#ac4d0eadc6489e82f2215b1644232b15b',1,'loop_hoisting.h']]],
+  ['minimum_5fmagnitude_30',['minimum_magnitude',['../structError.html#aa30ca34d53e8032db1905faaed8901c4',1,'Error']]],
+  ['model_31',['model',['../structError.html#adfccb9f79211ac3ba36bfc2a58f91743',1,'Error']]],
+  ['modified_20source_20versions_32',['5. Conveying Modified Source Versions.',['../md_LICENCE.html#autotoc_md32',1,'']]],
+  ['module_33',['Standalone Module',['../index.html#autotoc_md9',1,'']]],
+  ['mpi_34',['MPI',['../index.html#autotoc_md7',1,'']]],
+  ['multi_20gpu_20library_20for_20stencil_20computations_35',['Astaroth - A Scalable Multi-GPU Library for Stencil Computations',['../index.html',1,'']]]
 ];

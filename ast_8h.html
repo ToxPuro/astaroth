@@ -165,10 +165,16 @@ Data Structures</h2></td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 id="header-define-members" class="groupheader"><a id="define-members" name="define-members"></a>
 Macros</h2></td></tr>
+<tr class="memitem:a275ca8593100b0386eff7b94e82dc947" id="r_a275ca8593100b0386eff7b94e82dc947"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a275ca8593100b0386eff7b94e82dc947">AC_LAUNCH_BOUNDS_INITIALIZER</a>&#160;&#160;&#160;{64,128,256,512,1024}</td></tr>
 <tr class="memitem:abeb0badab8c324dc05c8eab364fac7a2" id="r_abeb0badab8c324dc05c8eab364fac7a2"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#abeb0badab8c324dc05c8eab364fac7a2">AST_ARENA_BLOCK_SIZE</a>&#160;&#160;&#160;(1 &lt;&lt; 16)</td></tr>
 <tr class="memitem:a6b20d41d6252e9871430c242cb1a56e7" id="r_a6b20d41d6252e9871430c242cb1a56e7"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a6b20d41d6252e9871430c242cb1a56e7">BUFFER_SIZE</a>&#160;&#160;&#160;(4096)</td></tr>
+<tr class="memitem:a17b76e20ec04785acf33dcee1a705ba0" id="r_a17b76e20ec04785acf33dcee1a705ba0"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a17b76e20ec04785acf33dcee1a705ba0">CONTIGUOUS_KERNEL_SUFFIX</a>&#160;&#160;&#160;&quot;_contiguous&quot;</td></tr>
 <tr class="memitem:a0af2192ef49e85c6c47f01368dc15e32" id="r_a0af2192ef49e85c6c47f01368dc15e32"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a0af2192ef49e85c6c47f01368dc15e32">FATAL_ERROR_MESSAGE</a>&#160;&#160;&#160;&quot;\nFATAL AC ERROR: &quot;</td></tr>
+<tr class="memitem:ae556e11fac9f5729b3774ef016634271" id="r_ae556e11fac9f5729b3774ef016634271"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ae556e11fac9f5729b3774ef016634271">KERNEL_NAME_PREFIX_ANALYSIS</a>&#160;&#160;&#160;&quot;ANALYSIS_KERNEL&quot;</td></tr>
+<tr class="memitem:ab40671496370fdea28053407baa36384" id="r_ab40671496370fdea28053407baa36384"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ab40671496370fdea28053407baa36384">KERNEL_NAME_PREFIX_DEFAULT</a>&#160;&#160;&#160;&quot;KERNEL&quot;</td></tr>
 <tr class="memitem:a4bd1daa7a5b7f0c4aef1c2660310ddb9" id="r_a4bd1daa7a5b7f0c4aef1c2660310ddb9"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a4bd1daa7a5b7f0c4aef1c2660310ddb9">KERNEL_PREFIX</a>&#160;&#160;&#160;&quot;__global__ void \n#<a class="el" href="#a7b50077bef75e0e1697a39b905253930">if</a> MAX_THREADS_PER_BLOCK\n__launch_bounds__(MAX_THREADS_PER_BLOCK)\n#endif\n&quot;</td></tr>
+<tr class="memitem:a71cdfd956de7c676bbf97b26d7c2d260" id="r_a71cdfd956de7c676bbf97b26d7c2d260"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a71cdfd956de7c676bbf97b26d7c2d260">LAUNCH_BOUND_KERNEL_SUFFIX</a>&#160;&#160;&#160;&quot;_lb&quot;</td></tr>
+<tr class="memitem:a2ecf93df6639cf52cb56cb2e2ae08544" id="r_a2ecf93df6639cf52cb56cb2e2ae08544"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a2ecf93df6639cf52cb56cb2e2ae08544">NO_BLOCK_LOOPS_KERNEL_SUFFIX</a>&#160;&#160;&#160;&quot;_no_block_loops&quot;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 id="header-enum-members" class="groupheader"><a id="enum-members" name="enum-members"></a>
 Enumerations</h2></td></tr>
@@ -241,6 +247,20 @@ Variables</h2></td></tr>
 <tr class="memitem:aedfcc3248ad933627f319b985f23ae9f" id="r_aedfcc3248ad933627f319b985f23ae9f"><td class="memItemLeft" align="right" valign="top">static const char *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aedfcc3248ad933627f319b985f23ae9f">old_qualifier</a></td></tr>
 </table>
 <a name="doc-define-members" id="doc-define-members"></a><h2 id="header-doc-define-members" class="groupheader">Macro Definition Documentation</h2>
+<a id="a275ca8593100b0386eff7b94e82dc947" name="a275ca8593100b0386eff7b94e82dc947"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a275ca8593100b0386eff7b94e82dc947">&#9670;&#160;</a></span>AC_LAUNCH_BOUNDS_INITIALIZER</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">#define AC_LAUNCH_BOUNDS_INITIALIZER&#160;&#160;&#160;{64,128,256,512,1024}</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
 <a id="abeb0badab8c324dc05c8eab364fac7a2" name="abeb0badab8c324dc05c8eab364fac7a2"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#abeb0badab8c324dc05c8eab364fac7a2">&#9670;&#160;</a></span>AST_ARENA_BLOCK_SIZE</h2>
 
@@ -272,6 +292,20 @@ Variables</h2></td></tr>
 
 </div>
 </div>
+<a id="a17b76e20ec04785acf33dcee1a705ba0" name="a17b76e20ec04785acf33dcee1a705ba0"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a17b76e20ec04785acf33dcee1a705ba0">&#9670;&#160;</a></span>CONTIGUOUS_KERNEL_SUFFIX</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">#define CONTIGUOUS_KERNEL_SUFFIX&#160;&#160;&#160;&quot;_contiguous&quot;</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
 <a id="a0af2192ef49e85c6c47f01368dc15e32" name="a0af2192ef49e85c6c47f01368dc15e32"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a0af2192ef49e85c6c47f01368dc15e32">&#9670;&#160;</a></span>FATAL_ERROR_MESSAGE</h2>
 
@@ -286,6 +320,34 @@ Variables</h2></td></tr>
 
 </div>
 </div>
+<a id="ae556e11fac9f5729b3774ef016634271" name="ae556e11fac9f5729b3774ef016634271"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ae556e11fac9f5729b3774ef016634271">&#9670;&#160;</a></span>KERNEL_NAME_PREFIX_ANALYSIS</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">#define KERNEL_NAME_PREFIX_ANALYSIS&#160;&#160;&#160;&quot;ANALYSIS_KERNEL&quot;</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="ab40671496370fdea28053407baa36384" name="ab40671496370fdea28053407baa36384"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ab40671496370fdea28053407baa36384">&#9670;&#160;</a></span>KERNEL_NAME_PREFIX_DEFAULT</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">#define KERNEL_NAME_PREFIX_DEFAULT&#160;&#160;&#160;&quot;KERNEL&quot;</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
 <a id="a4bd1daa7a5b7f0c4aef1c2660310ddb9" name="a4bd1daa7a5b7f0c4aef1c2660310ddb9"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a4bd1daa7a5b7f0c4aef1c2660310ddb9">&#9670;&#160;</a></span>KERNEL_PREFIX</h2>
 
@@ -294,6 +356,34 @@ Variables</h2></td></tr>
       <table class="memname">
         <tr>
           <td class="memname">#define KERNEL_PREFIX&#160;&#160;&#160;&quot;__global__ void \n#<a class="el" href="#a7b50077bef75e0e1697a39b905253930">if</a> MAX_THREADS_PER_BLOCK\n__launch_bounds__(MAX_THREADS_PER_BLOCK)\n#endif\n&quot;</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="a71cdfd956de7c676bbf97b26d7c2d260" name="a71cdfd956de7c676bbf97b26d7c2d260"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a71cdfd956de7c676bbf97b26d7c2d260">&#9670;&#160;</a></span>LAUNCH_BOUND_KERNEL_SUFFIX</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">#define LAUNCH_BOUND_KERNEL_SUFFIX&#160;&#160;&#160;&quot;_lb&quot;</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="a2ecf93df6639cf52cb56cb2e2ae08544" name="a2ecf93df6639cf52cb56cb2e2ae08544"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a2ecf93df6639cf52cb56cb2e2ae08544">&#9670;&#160;</a></span>NO_BLOCK_LOOPS_KERNEL_SUFFIX</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">#define NO_BLOCK_LOOPS_KERNEL_SUFFIX&#160;&#160;&#160;&quot;_no_block_loops&quot;</td>
         </tr>
       </table>
 </div><div class="memdoc">
@@ -453,8 +543,8 @@ Variables</h2></td></tr>
 <b>Initial value:</b><div class="fragment"><div class="line">{</div>
 <div class="line">    <span class="keywordflow">if</span>(node-&gt;lhs)</div>
 <div class="line">        change_qualifier(node-&gt;lhs,<a class="code hl_variable" href="#aedfcc3248ad933627f319b985f23ae9f">old_qualifier</a>,<a class="code hl_variable" href="#a08187fcca9bba11b127584ec4e70318a">new_qualifier</a>)</div>
-<div class="ttc" id="aast_8h_html_a08187fcca9bba11b127584ec4e70318a"><div class="ttname"><a href="#a08187fcca9bba11b127584ec4e70318a">new_qualifier</a></div><div class="ttdeci">static const char const char * new_qualifier</div><div class="ttdef"><b>Definition</b> ast.h:821</div></div>
-<div class="ttc" id="aast_8h_html_aedfcc3248ad933627f319b985f23ae9f"><div class="ttname"><a href="#aedfcc3248ad933627f319b985f23ae9f">old_qualifier</a></div><div class="ttdeci">static const char * old_qualifier</div><div class="ttdef"><b>Definition</b> ast.h:820</div></div>
+<div class="ttc" id="aast_8h_html_a08187fcca9bba11b127584ec4e70318a"><div class="ttname"><a href="#a08187fcca9bba11b127584ec4e70318a">new_qualifier</a></div><div class="ttdeci">static const char const char * new_qualifier</div><div class="ttdef"><b>Definition</b> ast.h:831</div></div>
+<div class="ttc" id="aast_8h_html_aedfcc3248ad933627f319b985f23ae9f"><div class="ttname"><a href="#aedfcc3248ad933627f319b985f23ae9f">old_qualifier</a></div><div class="ttdeci">static const char * old_qualifier</div><div class="ttdef"><b>Definition</b> ast.h:830</div></div>
 </div><!-- fragment -->
 </div>
 </div>

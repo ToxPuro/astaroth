@@ -144,6 +144,7 @@ $(function(){initNavTree('user__kernel_8h.html','',''); });
 <code>#include &quot;<a class="el" href="random_8cuh_source.html">random.cuh</a>&quot;</code><br />
 <code>#include &quot;<a class="el" href="static__analysis_8h_source.html">static_analysis.h</a>&quot;</code><br />
 <code>#include &quot;dconst_decl.h&quot;</code><br />
+<code>#include &quot;contiguous_field_layout.h&quot;</code><br />
 <code>#include &quot;get_address.h&quot;</code><br />
 <code>#include &quot;reduce_helpers_decls.h&quot;</code><br />
 <code>#include &quot;output_value_decl.h&quot;</code><br />
@@ -151,6 +152,8 @@ $(function(){initNavTree('user__kernel_8h.html','',''); });
 <code>#include &quot;<a class="el" href="extern__arrays__decl_8h_source.html">extern_arrays_decl.h</a>&quot;</code><br />
 <code>#include &quot;device_fields_info.h&quot;</code><br />
 <code>#include &quot;device_output_info.h&quot;</code><br />
+<code>#include &quot;vtxbuf_is_communicated_func.h&quot;</code><br />
+<code>#include &quot;<a class="el" href="ac__packing__helpers_8h_source.html">ac_packing_helpers.h</a>&quot;</code><br />
 </div><div class="textblock"><div id="dynsection-0" onclick="return dynsection.toggleVisibility(this)" class="dynheader closed" style="cursor:pointer;"><span class="dynarrow"><span class="arrowhead closed"></span></span>Include dependency graph for user_kernel.h:</div>
 <div id="dynsection-0-summary" class="dynsummary" style="display:block;">
 </div>
@@ -165,6 +168,8 @@ Macros</h2></td></tr>
 <tr class="memitem:acd0ca30d79fdc8e3109df5bc7ccf7b68" id="r_acd0ca30d79fdc8e3109df5bc7ccf7b68"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#acd0ca30d79fdc8e3109df5bc7ccf7b68">ac_dummy_write</a>(field,  x,  y,  z)</td></tr>
 <tr class="memitem:a904ac6a04bd913376683984c732bc636" id="r_a904ac6a04bd913376683984c732bc636"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a904ac6a04bd913376683984c732bc636">ac_dynamic_stencils_begin</a>()</td></tr>
 <tr class="memitem:a037258491a1e87182ee970c47ce597cb" id="r_a037258491a1e87182ee970c47ce597cb"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a037258491a1e87182ee970c47ce597cb">ac_dynamic_stencils_end</a>()</td></tr>
+<tr class="memitem:aaccfbe1d624d803676c65bfac6de5612" id="r_aaccfbe1d624d803676c65bfac6de5612"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aaccfbe1d624d803676c65bfac6de5612">ac_rolled_loop_begin</a>()</td></tr>
+<tr class="memitem:afad27a8a21b5e7d2d41598b7488af403" id="r_afad27a8a21b5e7d2d41598b7488af403"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#afad27a8a21b5e7d2d41598b7488af403">ac_rolled_loop_end</a>()</td></tr>
 <tr class="memitem:adb11b936e6ba7fb80d89da9df6ef6b5b" id="r_adb11b936e6ba7fb80d89da9df6ef6b5b"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#adb11b936e6ba7fb80d89da9df6ef6b5b">d_multigpu_offset</a>&#160;&#160;&#160;(d_mesh_info.int3_params[AC_multigpu_offset])</td></tr>
 <tr class="memitem:aa3d647afc858cee909da3f17d6835ece" id="r_aa3d647afc858cee909da3f17d6835ece"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aa3d647afc858cee909da3f17d6835ece">DEVICE_VARIABLE_VTXBUF_IDX</a>(i,  j,  k,  <a class="el" href="#a5d8f31ceb442db9fba625396b61bad42">dims</a>)</td></tr>
 <tr class="memitem:acfeb2710ecd0f04792ba00d19a1aa986" id="r_acfeb2710ecd0f04792ba00d19a1aa986"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#acfeb2710ecd0f04792ba00d19a1aa986">DEVICE_VTXBUF_IDX</a>(i,  j,  k)</td></tr>
@@ -178,7 +183,7 @@ Macros</h2></td></tr>
 <tr class="memitem:aa610d08b605a90c588f229b87cb050a2" id="r_aa610d08b605a90c588f229b87cb050a2"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aa610d08b605a90c588f229b87cb050a2">PROFILE_Y_X_OR_Z_INDEX</a>(i,  j)</td></tr>
 <tr class="memitem:ac14850b77a445a19da0ac40273ff571d" id="r_ac14850b77a445a19da0ac40273ff571d"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ac14850b77a445a19da0ac40273ff571d">PROFILE_Z_X_OR_Y_INDEX</a>(i,  j)</td></tr>
 <tr class="memitem:abe573881d0168a5509f3837df08013e1" id="r_abe573881d0168a5509f3837df08013e1"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#abe573881d0168a5509f3837df08013e1">size</a>(arr)</td></tr>
-<tr class="memitem:a38715da958262eb3d7b9768e2b85dea9" id="r_a38715da958262eb3d7b9768e2b85dea9"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a38715da958262eb3d7b9768e2b85dea9">suppress_unused_warning</a>(X)</td></tr>
+<tr class="memitem:ac0e406af3178fd69a23df41ac93aacb9" id="r_ac0e406af3178fd69a23df41ac93aacb9"><td class="memItemLeft" align="right" valign="top">#define&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ac0e406af3178fd69a23df41ac93aacb9">suppress_unused_warning</a>(...)</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 id="header-typedef-members" class="groupheader"><a id="typedef-members" name="typedef-members"></a>
 Typedefs</h2></td></tr>
@@ -186,6 +191,7 @@ Typedefs</h2></td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 id="header-var-members" class="groupheader"><a id="var-members" name="var-members"></a>
 Variables</h2></td></tr>
+<tr class="memitem:a63babe88ac9d010e2e50b0776f4e7ff4" id="r_a63babe88ac9d010e2e50b0776f4e7ff4"><td class="memItemLeft" align="right" valign="top">__device__ __constant__ char *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a63babe88ac9d010e2e50b0776f4e7ff4">d_ac_contiguous_aux_base</a></td></tr>
 <tr class="memitem:a457553e4e12a2a32a3df4d48babc3bd3" id="r_a457553e4e12a2a32a3df4d48babc3bd3"><td class="memItemLeft" align="right" valign="top">__device__ __constant__ <a class="el" href="structAcMeshInfoScalars.html">AcMeshInfoScalars</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a457553e4e12a2a32a3df4d48babc3bd3">d_mesh_info</a></td></tr>
 <tr class="memitem:a5d8f31ceb442db9fba625396b61bad42" id="r_a5d8f31ceb442db9fba625396b61bad42"><td class="memItemLeft" align="right" valign="top">static __device__ const int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a5d8f31ceb442db9fba625396b61bad42">dims</a></td></tr>
 <tr class="memitem:ab6e9e0ce0bd2c6664dc941509bcef12c" id="r_ab6e9e0ce0bd2c6664dc941509bcef12c"><td class="memItemLeft" align="right" valign="top">static __device__ const int const int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ab6e9e0ce0bd2c6664dc941509bcef12c">index</a></td></tr>
@@ -258,6 +264,40 @@ Variables</h2></td></tr>
 
 </div>
 </div>
+<a id="aaccfbe1d624d803676c65bfac6de5612" name="aaccfbe1d624d803676c65bfac6de5612"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aaccfbe1d624d803676c65bfac6de5612">&#9670;&#160;</a></span>ac_rolled_loop_begin</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">#define ac_rolled_loop_begin</td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="afad27a8a21b5e7d2d41598b7488af403" name="afad27a8a21b5e7d2d41598b7488af403"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#afad27a8a21b5e7d2d41598b7488af403">&#9670;&#160;</a></span>ac_rolled_loop_end</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">#define ac_rolled_loop_end</td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
 <a id="adb11b936e6ba7fb80d89da9df6ef6b5b" name="adb11b936e6ba7fb80d89da9df6ef6b5b"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#adb11b936e6ba7fb80d89da9df6ef6b5b">&#9670;&#160;</a></span>d_multigpu_offset</h2>
 
@@ -301,7 +341,7 @@ Variables</h2></td></tr>
       </table>
 </div><div class="memdoc">
 <b>Value:</b><div class="fragment"><div class="line">  ((i) + <a class="code hl_variable" href="#a5d8f31ceb442db9fba625396b61bad42">dims</a>.x * ((j) + (k) * <a class="code hl_variable" href="#a5d8f31ceb442db9fba625396b61bad42">dims</a>.y))</div>
-<div class="ttc" id="auser__kernel_8h_html_a5d8f31ceb442db9fba625396b61bad42"><div class="ttname"><a href="#a5d8f31ceb442db9fba625396b61bad42">dims</a></div><div class="ttdeci">static __device__ const int dims</div><div class="ttdef"><b>Definition</b> user_kernel.h:128</div></div>
+<div class="ttc" id="auser__kernel_8h_html_a5d8f31ceb442db9fba625396b61bad42"><div class="ttname"><a href="#a5d8f31ceb442db9fba625396b61bad42">dims</a></div><div class="ttdeci">static __device__ const int dims</div><div class="ttdef"><b>Definition</b> user_kernel.h:158</div></div>
 </div><!-- fragment -->
 </div>
 </div>
@@ -533,8 +573,8 @@ Variables</h2></td></tr>
 </div><!-- fragment -->
 </div>
 </div>
-<a id="a38715da958262eb3d7b9768e2b85dea9" name="a38715da958262eb3d7b9768e2b85dea9"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a38715da958262eb3d7b9768e2b85dea9">&#9670;&#160;</a></span>suppress_unused_warning</h2>
+<a id="ac0e406af3178fd69a23df41ac93aacb9" name="ac0e406af3178fd69a23df41ac93aacb9"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ac0e406af3178fd69a23df41ac93aacb9">&#9670;&#160;</a></span>suppress_unused_warning</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -542,12 +582,12 @@ Variables</h2></td></tr>
         <tr>
           <td class="memname">#define suppress_unused_warning</td>
           <td>(</td>
-          <td class="paramtype"></td>          <td class="paramname"><span class="paramname"><em>X</em></span></td><td>)</td>
+          <td class="paramtype"></td>          <td class="paramname"><span class="paramname"><em></em></span>...</td><td>)</td>
           <td></td>
         </tr>
       </table>
 </div><div class="memdoc">
-<b>Value:</b><div class="fragment"><div class="line">(void)X</div>
+<b>Value:</b><div class="fragment"><div class="line">(void)(__VA_ARGS__)</div>
 </div><!-- fragment -->
 </div>
 </div>
@@ -567,6 +607,28 @@ Variables</h2></td></tr>
 </div>
 </div>
 <a name="doc-var-members" id="doc-var-members"></a><h2 id="header-doc-var-members" class="groupheader">Variable Documentation</h2>
+<a id="a63babe88ac9d010e2e50b0776f4e7ff4" name="a63babe88ac9d010e2e50b0776f4e7ff4"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a63babe88ac9d010e2e50b0776f4e7ff4">&#9670;&#160;</a></span>d_ac_contiguous_aux_base</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">__device__ __constant__ char* d_ac_contiguous_aux_base</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel extern">extern</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+</div>
+</div>
 <a id="a457553e4e12a2a32a3df4d48babc3bd3" name="a457553e4e12a2a32a3df4d48babc3bd3"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a457553e4e12a2a32a3df4d48babc3bd3">&#9670;&#160;</a></span>d_mesh_info</h2>
 
@@ -630,8 +692,8 @@ Variables</h2></td></tr>
 </div><div class="memdoc">
 <b>Initial value:</b><div class="fragment"><div class="line">{</div>
 <div class="line">    <span class="keywordflow">return</span> safe_access(arr, <a class="code hl_variable" href="#a5d8f31ceb442db9fba625396b61bad42">dims</a>, <a class="code hl_variable" href="#ab6e9e0ce0bd2c6664dc941509bcef12c">index</a>,real_array_names__device__[<a class="code hl_variable" href="#ad82553547ece231dc67964b8389f3d6f">param</a>])</div>
-<div class="ttc" id="auser__kernel_8h_html_ab6e9e0ce0bd2c6664dc941509bcef12c"><div class="ttname"><a href="#ab6e9e0ce0bd2c6664dc941509bcef12c">index</a></div><div class="ttdeci">static __device__ const int const int index</div><div class="ttdef"><b>Definition</b> user_kernel.h:128</div></div>
-<div class="ttc" id="auser__kernel_8h_html_ad82553547ece231dc67964b8389f3d6f"><div class="ttname"><a href="#ad82553547ece231dc67964b8389f3d6f">param</a></div><div class="ttdeci">static __device__ const int const int const AcRealArrayParam param</div><div class="ttdef"><b>Definition</b> user_kernel.h:129</div></div>
+<div class="ttc" id="auser__kernel_8h_html_ab6e9e0ce0bd2c6664dc941509bcef12c"><div class="ttname"><a href="#ab6e9e0ce0bd2c6664dc941509bcef12c">index</a></div><div class="ttdeci">static __device__ const int const int index</div><div class="ttdef"><b>Definition</b> user_kernel.h:158</div></div>
+<div class="ttc" id="auser__kernel_8h_html_ad82553547ece231dc67964b8389f3d6f"><div class="ttname"><a href="#ad82553547ece231dc67964b8389f3d6f">param</a></div><div class="ttdeci">static __device__ const int const int const AcRealArrayParam param</div><div class="ttdef"><b>Definition</b> user_kernel.h:159</div></div>
 </div><!-- fragment -->
 </div>
 </div>
