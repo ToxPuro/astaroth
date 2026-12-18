@@ -48,12 +48,16 @@ static unsigned long
 #define BUFFER_SIZE (4096)
 #define FATAL_ERROR_MESSAGE "\nFATAL AC ERROR: "
 #define KERNEL_PREFIX "__global__ void \n#if MAX_THREADS_PER_BLOCK\n__launch_bounds__(MAX_THREADS_PER_BLOCK)\n#endif\n"
+#define KERNEL_NAME_PREFIX_DEFAULT "KERNEL"
+#define KERNEL_NAME_PREFIX_ANALYSIS "ANALYSIS_KERNEL"
 //TP: suffix of the kernel variants taking DeviceVertexBufferArrayContiguous (generated in split_user_kernels)
 #define CONTIGUOUS_KERNEL_SUFFIX "_contiguous"
 //TP: the maximum threads per block of the launch bound variants of the kernels (AC_LAUNCH_BOUND_VARIANTS, generated in split_user_kernels)
 //    and their suffix: KERNEL_foo_lb256 is KERNEL_foo with __launch_bounds__(256)
 #define AC_LAUNCH_BOUNDS_INITIALIZER {64,128,256,512,1024}
 #define LAUNCH_BOUND_KERNEL_SUFFIX "_lb"
+//TP: the variant of a kernel with thread block loops compiled without them (see split_user_kernels in ac.y)
+#define NO_BLOCK_LOOPS_KERNEL_SUFFIX "_no_block_loops"
 static const char*
 fatal(const char* format, ...)
 {

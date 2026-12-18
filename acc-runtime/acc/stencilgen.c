@@ -640,6 +640,12 @@ gen_kernel_block_loops(const int curr_kernel)
 
 
 
+	//TP: AC_INTERNAL_BLOCK_LOOPS is a template parameter of the kernel body (see split_user_kernels in ac.y): with it false
+	//    the trip counts are compile-time ones so the block loops fold away. That variant is launched when all of
+	//    AC_thread_block_loop_factors are one. Outside the templated body it is the namespace-scope true of user_kernel.h
+	printf("const int AC_INTERNAL_block_factor_x = AC_INTERNAL_BLOCK_LOOPS ? vba.block_factor.x : 1;");
+	printf("const int AC_INTERNAL_block_factor_y = AC_INTERNAL_BLOCK_LOOPS ? vba.block_factor.y : 1;");
+	printf("const int AC_INTERNAL_block_factor_z = AC_INTERNAL_BLOCK_LOOPS ? vba.block_factor.z : 1;");
 	printf("const dim3 step_size = {"
 			"gridDim.x*blockDim.x,"
 			"gridDim.y*blockDim.y,"
@@ -651,10 +657,10 @@ gen_kernel_block_loops(const int curr_kernel)
 	printf("const int calculated_end_y = ((should_not_be_more_y + step_size.y - 1)/(step_size.y));");
 	printf("const int calculated_end_z = ((should_not_be_more_z + step_size.z - 1)/(step_size.z));");
 
-	printf("[[maybe_unused]] const int last_block_idx_y = (vba.block_factor.y < calculated_end_y ? vba.block_factor.y : calculated_end_y) -1;");
-	printf("[[maybe_unused]] const int last_block_idx_z = (vba.block_factor.z < calculated_end_z ? vba.block_factor.z : calculated_end_z) -1;");
+	printf("[[maybe_unused]] const int last_block_idx_y = (AC_INTERNAL_block_factor_y < calculated_end_y ? AC_INTERNAL_block_factor_y : calculated_end_y) -1;");
+	printf("[[maybe_unused]] const int last_block_idx_z = (AC_INTERNAL_block_factor_z < calculated_end_z ? AC_INTERNAL_block_factor_z : calculated_end_z) -1;");
 
-  	printf("for(int current_block_idx_x = 0; current_block_idx_x < vba.block_factor.x; ++current_block_idx_x) {");
+  	printf("for(int current_block_idx_x = 0; current_block_idx_x < AC_INTERNAL_block_factor_x; ++current_block_idx_x) {");
         if(reduce_sum_real_x_called[curr_kernel])
 	{
 		for(int i = 0; i < NUM_PROFILES; ++i)
@@ -675,9 +681,9 @@ gen_kernel_block_loops(const int curr_kernel)
 	}
 
 	if(z_before)
-  		printf("for(int current_block_idx_z = 0; current_block_idx_z < vba.block_factor.z; ++current_block_idx_z) {");
+  		printf("for(int current_block_idx_z = 0; current_block_idx_z < AC_INTERNAL_block_factor_z; ++current_block_idx_z) {");
 	else
-  		printf("for(int current_block_idx_y = 0; current_block_idx_y < vba.block_factor.y; ++current_block_idx_y) {");
+  		printf("for(int current_block_idx_y = 0; current_block_idx_y < AC_INTERNAL_block_factor_y; ++current_block_idx_y) {");
 
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
@@ -689,9 +695,9 @@ gen_kernel_block_loops(const int curr_kernel)
 	}
 
 	if(!z_before)
-  		printf("for(int current_block_idx_z = 0; current_block_idx_z < vba.block_factor.z; ++current_block_idx_z) {");
+  		printf("for(int current_block_idx_z = 0; current_block_idx_z < AC_INTERNAL_block_factor_z; ++current_block_idx_z) {");
 	else
-  		printf("for(int current_block_idx_y = 0; current_block_idx_y < vba.block_factor.y; ++current_block_idx_y) {");
+  		printf("for(int current_block_idx_y = 0; current_block_idx_y < AC_INTERNAL_block_factor_y; ++current_block_idx_y) {");
   	printf("const dim3 current_block_idx = {"
 			"blockIdx.x + current_block_idx_x*gridDim.x," 
 			"blockIdx.y + current_block_idx_y*gridDim.y," 

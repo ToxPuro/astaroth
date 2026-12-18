@@ -40,6 +40,10 @@
 #include "static_analysis.h"
 
 typedef void (*Kernel)(const int3, const int3, DeviceVertexBufferArray vba);
+// Kernels with thread block loops (see gen_kernel_prefix in stencilgen.c) read this to decide whether the loops run
+// over AC_thread_block_loop_factors. Their templated bodies (split_user_kernels in ac.y) hide it with a template
+// parameter of the same name, false for the variants without block loops.
+[[maybe_unused]] static constexpr bool AC_INTERNAL_BLOCK_LOOPS = true;
 extern __device__ __constant__ AcMeshInfoScalars d_mesh_info;
 extern __device__ AcReal stencils[NUM_STENCILS][STENCIL_DEPTH][STENCIL_HEIGHT][STENCIL_WIDTH];
 
@@ -47,12 +51,18 @@ extern __device__ AcReal stencils[NUM_STENCILS][STENCIL_DEPTH][STENCIL_HEIGHT][S
 
 #include "dconst_decl.h"
 
-// See AcContiguousFieldPointers in acc_runtime.h
-template <typename T>
+// See AcContiguousFieldPointersIn/Out in acc_runtime.h
+#include "contiguous_field_layout.h"
+template <bool OUT, typename T>
 static __device__ __forceinline__ long long
-ac_default_field_stride_bytes(const T)
+ac_contiguous_field_offset_bytes(const T field)
 {
-  return (long long)VAL(AC_mlocal_products).xyz * (long long)sizeof(AcReal);
+#if AC_CONTIGUOUS_TRIVIAL_LAYOUT
+  //TP: all fields that can be accessed through the contiguous pointers are AcReal and back to back in Field order
+  return (long long)(field) * (long long)VAL(AC_mlocal_products).xyz * (long long)sizeof(AcReal);
+#else
+  return (long long)VAL(AC_mlocal_products).xyz * (OUT ? ac_contiguous_coeff_out_device[(int)(field)] : ac_contiguous_coeff_in_device[(int)(field)]);
+#endif
 }
 #include "get_address.h"
 #include "reduce_helpers_decls.h"

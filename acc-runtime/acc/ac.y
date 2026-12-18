@@ -1160,15 +1160,21 @@ free_kernel_constants(kernel_constants_info* info)
 //        KERNEL_PREFIX KERNEL_foo_contiguous(..., DeviceVertexBufferArrayContiguous vba){KERNEL_foo_ac_body(start,end,vba);}
 //        template <typename AcVbaT> static __device__ __forceinline__ void KERNEL_foo_ac_body(..., const AcVbaT& vba){body}
 //    The body does not need to change since vba.in[f] / vba.out[f] work for both VBA types
-//    (AcContiguousFieldPointers has operator[]).
+//    (AcContiguousFieldPointersIn/Out have operator[]).
 //    With AC_LAUNCH_BOUND_VARIANTS the same body is also wrapped in kernels with __launch_bounds__(B) for each B in
 //    AC_LAUNCH_BOUNDS (KERNEL_foo_lbB and KERNEL_foo_contiguous_lbB), from which the autotuner picks per launch.
 //    For B == MAX_THREADS_PER_BLOCK the default wrapper is used instead (see AC_LB_NAME_B in user_kernel_declarations.h).
+//    The body template has a bool parameter AC_INTERNAL_BLOCK_LOOPS (defaulting to true). Kernels with thread block
+//    loops (their body reads AC_INTERNAL_BLOCK_LOOPS, see gen_kernel_prefix in stencilgen.c) are always templated and get
+//    all of the above wrappers a second time with the suffix NO_BLOCK_LOOPS_KERNEL_SUFFIX calling the body with false,
+//    i.e. compiled without the block loops. These are launched when AC_thread_block_loop_factors is (1,1,1).
+//    *has_block_loops tells whether the variants without block loops were generated.
 //    Writes everything up to the opening brace of the body to stream and returns the position of the brace,
 //    or writes nothing and returns start if the header does not have the expected form.
 static const char*
-write_kernel_header_with_contiguous_variant(FILE* stream, const char* start, const char* end)
+write_kernel_header_with_contiguous_variant(FILE* stream, const char* start, const char* end, bool* has_block_loops)
 {
+  *has_block_loops = false;
   const size_t prefix_len = strlen(KERNEL_PREFIX);
   if ((size_t)(end - start) <= prefix_len || strncmp(start, KERNEL_PREFIX, prefix_len)) return start;
   const char* name_begin = start + prefix_len;
@@ -1198,30 +1204,87 @@ write_kernel_header_with_contiguous_variant(FILE* stream, const char* start, con
 
   const int name_len = (int)(name_end - name_begin);
   const char* body_params = "(const int3 start, const int3 end, const AcVbaT& vba)";
-  fprintf(stream, "#if AC_CONTIGUOUS_KERNELS || AC_LAUNCH_BOUND_VARIANTS\n");
-  fprintf(stream, "template <typename AcVbaT> static __device__ __forceinline__ void %.*s_ac_body%s;\n",
+  //TP: the kernel text is null-terminated at end by the caller
+  const bool block_loops = strstr(brace, "AC_INTERNAL_BLOCK_LOOPS") != NULL;
+  *has_block_loops = block_loops;
+  fprintf(stream, "#if %s\n", block_loops ? "1" : "AC_CONTIGUOUS_KERNELS || AC_LAUNCH_BOUND_VARIANTS");
+  fprintf(stream, "template <bool AC_INTERNAL_BLOCK_LOOPS = true, typename AcVbaT> static __device__ __forceinline__ void %.*s_ac_body%s;\n",
           name_len, name_begin, body_params);
   const int launch_bounds[] = AC_LAUNCH_BOUNDS_INITIALIZER;
-  for (int contiguous = 0; contiguous < 2; ++contiguous) {
-    const char* suffix = contiguous ? CONTIGUOUS_KERNEL_SUFFIX : "";
-    const char* vba_type = contiguous ? "DeviceVertexBufferArrayContiguous" : "DeviceVertexBufferArray";
-    //TP: with AC_CONTIGUOUS_KERNELS_ONLY only the contiguous variant is compiled
-    fprintf(stream, contiguous ? "#if AC_CONTIGUOUS_KERNELS\n" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
-    fprintf(stream, "%s%.*s%s(const int3 start, const int3 end, %s vba)"
-                    "{%.*s_ac_body(start,end,vba);}\n",
-            KERNEL_PREFIX, name_len, name_begin, suffix, vba_type, name_len, name_begin);
-    for (size_t b = 0; b < sizeof(launch_bounds)/sizeof(launch_bounds[0]); ++b) {
-      fprintf(stream, "#if AC_LAUNCH_BOUND_VARIANTS && MAX_THREADS_PER_BLOCK != %d\n"
-                      "__global__ void __launch_bounds__(%d) %.*s%s" LAUNCH_BOUND_KERNEL_SUFFIX "%d(const int3 start, const int3 end, %s vba)"
-                      "{%.*s_ac_body(start,end,vba);}\n#endif\n",
-              launch_bounds[b], launch_bounds[b], name_len, name_begin, suffix, launch_bounds[b], vba_type, name_len, name_begin);
+  for (int no_block_loops = 0; no_block_loops < (block_loops ? 2 : 1); ++no_block_loops) {
+    const char* nbl_suffix = no_block_loops ? NO_BLOCK_LOOPS_KERNEL_SUFFIX : "";
+    const char* body_targs = no_block_loops ? "<false>" : "";
+    for (int contiguous = 0; contiguous < 2; ++contiguous) {
+      const char* suffix = contiguous ? CONTIGUOUS_KERNEL_SUFFIX : "";
+      const char* vba_type = contiguous ? "DeviceVertexBufferArrayContiguous" : "DeviceVertexBufferArray";
+      //TP: with AC_CONTIGUOUS_KERNELS_ONLY only the contiguous variant is compiled
+      fprintf(stream, contiguous ? "#if AC_CONTIGUOUS_KERNELS\n" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
+      fprintf(stream, "%s%.*s%s%s(const int3 start, const int3 end, %s vba)"
+                      "{%.*s_ac_body%s(start,end,vba);}\n",
+              KERNEL_PREFIX, name_len, name_begin, suffix, nbl_suffix, vba_type, name_len, name_begin, body_targs);
+      for (size_t b = 0; b < sizeof(launch_bounds)/sizeof(launch_bounds[0]); ++b) {
+        fprintf(stream, "#if AC_LAUNCH_BOUND_VARIANTS && MAX_THREADS_PER_BLOCK != %d\n"
+                        "__global__ void __launch_bounds__(%d) %.*s%s%s" LAUNCH_BOUND_KERNEL_SUFFIX "%d(const int3 start, const int3 end, %s vba)"
+                        "{%.*s_ac_body%s(start,end,vba);}\n#endif\n",
+                launch_bounds[b], launch_bounds[b], name_len, name_begin, suffix, nbl_suffix, launch_bounds[b], vba_type,
+                name_len, name_begin, body_targs);
+      }
+      fprintf(stream, "#endif\n");
     }
-    fprintf(stream, "#endif\n");
   }
-  fprintf(stream, "template <typename AcVbaT> static __device__ __forceinline__ void %.*s_ac_body%s\n",
+  fprintf(stream, "template <bool AC_INTERNAL_BLOCK_LOOPS, typename AcVbaT> static __device__ __forceinline__ void %.*s_ac_body%s\n",
           name_len, name_begin, body_params);
   fprintf(stream, "#else\n%.*s\n#endif\n", (int)(brace - start), start);
   return brace;
+}
+
+//TP: appends to user_kernel_declarations.h the tables of the kernel variants without thread block loops
+//    (see write_kernel_header_with_contiguous_variant). They are generated here, from the same kernel text as the
+//    variants themselves, so that the two can not disagree. The tables are indexed by the position of the kernel
+//    in ac_no_block_loop_kernel_names, which acc_runtime.cu maps to AcKernel by kernel_names.
+//    ac_no_block_loop_kernel_names ends with NULL so that none of the arrays is empty.
+static void
+write_no_block_loop_kernel_tables(const char** names, const int n)
+{
+  FILE* fp = fopen("user_kernel_declarations.h", "a");
+  assert(fp);
+  const size_t prefix_len = strlen(KERNEL_NAME_PREFIX_DEFAULT "_");
+  fprintf(fp, "\n#ifdef __cplusplus\n//TP: the kernel variants without thread block loops, see split_user_kernels in ac.y\n");
+  fprintf(fp, "#define AC_NUM_NO_BLOCK_LOOP_KERNELS %d\n", n);
+  fprintf(fp, "static const char* ac_no_block_loop_kernel_names[AC_NUM_NO_BLOCK_LOOP_KERNELS+1] = {");
+  for (int i = 0; i < n; ++i) {
+    const char* name = names[i];
+    if (!strncmp(name, KERNEL_NAME_PREFIX_DEFAULT "_", prefix_len)) name += prefix_len;
+    fprintf(fp, "\"%s\",", name);
+  }
+  fprintf(fp, "NULL};\n");
+  const int launch_bounds[] = AC_LAUNCH_BOUNDS_INITIALIZER;
+  const int num_launch_bounds = sizeof(launch_bounds)/sizeof(launch_bounds[0]);
+  for (int contiguous = 0; contiguous < 2; ++contiguous) {
+    const char* suffix = contiguous ? CONTIGUOUS_KERNEL_SUFFIX : "";
+    const char* type = contiguous ? "KernelContiguous" : "Kernel";
+    fprintf(fp, contiguous ? "#if AC_CONTIGUOUS_KERNELS\n" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
+    for (int i = 0; i < n; ++i)
+      fprintf(fp, "void __global__ %s%s" NO_BLOCK_LOOPS_KERNEL_SUFFIX "(const int3 start, const int3 end, %s vba);\n",
+              names[i], suffix, contiguous ? "DeviceVertexBufferArrayContiguous" : "DeviceVertexBufferArray");
+    fprintf(fp, "static const %s ac_no_block_loop_kernels%s[AC_NUM_NO_BLOCK_LOOP_KERNELS+1] = {", type, suffix);
+    for (int i = 0; i < n; ++i) fprintf(fp, "%s%s" NO_BLOCK_LOOPS_KERNEL_SUFFIX ",", names[i], suffix);
+    fprintf(fp, "NULL};\n");
+    fprintf(fp, "#if AC_LAUNCH_BOUND_VARIANTS\n");
+    for (int b = 0; b < num_launch_bounds; ++b)
+      for (int i = 0; i < n; ++i)
+        fprintf(fp, "void __global__ AC_LB_NAME_%d(%s%s" NO_BLOCK_LOOPS_KERNEL_SUFFIX ")(const int3 start, const int3 end, %s vba);\n",
+                launch_bounds[b], names[i], suffix, contiguous ? "DeviceVertexBufferArrayContiguous" : "DeviceVertexBufferArray");
+    fprintf(fp, "static const %s ac_no_block_loop_kernels%s_launch_bounded[AC_NUM_LAUNCH_BOUND_VARIANTS][AC_NUM_NO_BLOCK_LOOP_KERNELS+1] = {\n", type, suffix);
+    for (int b = 0; b < num_launch_bounds; ++b) {
+      fprintf(fp, "{");
+      for (int i = 0; i < n; ++i) fprintf(fp, "AC_LB_NAME_%d(%s%s" NO_BLOCK_LOOPS_KERNEL_SUFFIX "),", launch_bounds[b], names[i], suffix);
+      fprintf(fp, "NULL},\n");
+    }
+    fprintf(fp, "};\n#endif\n#endif\n");
+  }
+  fprintf(fp, "#endif\n");
+  fclose(fp);
 }
 
 static void
@@ -1243,7 +1306,10 @@ split_user_kernels(int num_output_kernel_files)
   fstat(fd, &st);
 
   if (st.st_size == 0)
-  return;
+  {
+    write_no_block_loop_kernel_tables(NULL, 0);
+    return;
+  }
   char *user_kernels_cu = mmap(NULL, st.st_size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
   assert(user_kernels_cu != MAP_FAILED);
 
@@ -1301,6 +1367,8 @@ split_user_kernels(int num_output_kernel_files)
     file_of_kernel[k] = smallest;
     file_size[smallest] += kernel_starts[k+1] - kernel_starts[k];
   }
+  char** block_loop_kernels = NULL;
+  int num_block_loop_kernels = 0;
   for (int k = 0; k < num_kernels_found; ++k) {
     char filename[BUFFER_SIZE] = {0};
     snprintf(filename,BUFFER_SIZE,"kernel_%d.cu",file_of_kernel[k]);
@@ -1320,7 +1388,13 @@ split_user_kernels(int num_output_kernel_files)
     const char backup = *kernel_end;
     *kernel_end = '\0';
 
-    const char* body_start = write_kernel_header_with_contiguous_variant(stream, kernel_starts[k], kernel_end);
+    bool has_block_loops = false;
+    const char* body_start = write_kernel_header_with_contiguous_variant(stream, kernel_starts[k], kernel_end, &has_block_loops);
+    if (has_block_loops) {
+      const char* name = kernel_starts[k] + strlen(KERNEL_PREFIX);
+      block_loop_kernels = realloc(block_loop_kernels, sizeof(char*) * (num_block_loop_kernels + 1));
+      block_loop_kernels[num_block_loop_kernels++] = strndup(name, strchr(name, '(') - name);
+    }
     if (body_start == kernel_starts[k])
     {
       fprintf(stderr, "AC WARNING: could not generate the contiguous variant of the kernel starting with: %.120s\n", kernel_starts[k]);
@@ -1335,6 +1409,9 @@ split_user_kernels(int num_output_kernel_files)
 
     fclose(stream);
   }
+  write_no_block_loop_kernel_tables((const char**)block_loop_kernels, num_block_loop_kernels);
+  for (int i = 0; i < num_block_loop_kernels; ++i) free(block_loop_kernels[i]);
+  free(block_loop_kernels);
   free(kernel_starts);
   free(file_of_kernel);
   free(kernels_by_size);

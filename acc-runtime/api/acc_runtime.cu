@@ -276,12 +276,45 @@ get_launch_bound_index(const int launch_bound)
   return -1;
 }
 
+//TP: the position of the kernel in ac_no_block_loop_kernel_names (see split_user_kernels in ac.y),
+//    -1 if the kernel has no thread block loops and thus no variant without them
+static int
+get_no_block_loop_index(const AcKernel kernel)
+{
+  static const std::vector<int> indices = []()
+  {
+    std::vector<int> res(NUM_KERNELS, -1);
+    for (int i = 0; i < AC_NUM_NO_BLOCK_LOOP_KERNELS; ++i)
+      for (int k = 0; k < NUM_KERNELS; ++k)
+        if (!strcmp(kernel_names[k], ac_no_block_loop_kernel_names[i])) res[k] = i;
+    return res;
+  }();
+  return indices[kernel];
+}
+
+//TP: the thread block loops of a kernel are needed unless all of the loop factors are one
+static bool
+needs_block_loops(const int3 block_factor)
+{
+  return !(block_factor.x == 1 && block_factor.y == 1 && block_factor.z == 1);
+}
+
 #if !AC_CONTIGUOUS_KERNELS_ONLY
 static Kernel
-get_kernel_function(const AcKernel kernel, const int launch_bound)
+get_kernel_function(const AcKernel kernel, const int launch_bound, const bool block_loops)
 {
 #if AC_LAUNCH_BOUND_VARIANTS
   const int b = get_launch_bound_index(launch_bound);
+#endif
+  const int nbl = block_loops ? -1 : get_no_block_loop_index(kernel);
+  if (nbl >= 0)
+  {
+#if AC_LAUNCH_BOUND_VARIANTS
+    if (b >= 0) return ac_no_block_loop_kernels_launch_bounded[b][nbl];
+#endif
+    return ac_no_block_loop_kernels[nbl];
+  }
+#if AC_LAUNCH_BOUND_VARIANTS
   if (b >= 0) return kernels_launch_bounded[b][kernel];
 #endif
   (void)launch_bound;
@@ -291,10 +324,20 @@ get_kernel_function(const AcKernel kernel, const int launch_bound)
 
 #if AC_CONTIGUOUS_KERNELS
 static KernelContiguous
-get_kernel_function_contiguous(const AcKernel kernel, const int launch_bound)
+get_kernel_function_contiguous(const AcKernel kernel, const int launch_bound, const bool block_loops)
 {
 #if AC_LAUNCH_BOUND_VARIANTS
   const int b = get_launch_bound_index(launch_bound);
+#endif
+  const int nbl = block_loops ? -1 : get_no_block_loop_index(kernel);
+  if (nbl >= 0)
+  {
+#if AC_LAUNCH_BOUND_VARIANTS
+    if (b >= 0) return ac_no_block_loop_kernels_contiguous_launch_bounded[b][nbl];
+#endif
+    return ac_no_block_loop_kernels_contiguous[nbl];
+  }
+#if AC_LAUNCH_BOUND_VARIANTS
   if (b >= 0) return kernels_contiguous_launch_bounded[b][kernel];
 #endif
   (void)launch_bound;
@@ -438,6 +481,7 @@ acGetRealScratchpadSize(const size_t i)
 
 #include "device_fields_info.h"
 #include "device_output_info.h"
+#include "contiguous_field_layout.h"
 
 #undef size
 #undef longlong
@@ -506,9 +550,9 @@ is_valid_configuration(const Volume dims, const Volume tpb, const AcKernel kerne
 		acOccupancyMaxActiveBlocksPerMultiprocessor(
 			&maxBlocksPerSM,
 #if AC_CONTIGUOUS_KERNELS_ONLY
-			(void*)get_kernel_function_contiguous(kernel,get_launch_bound(0,tpb.x*tpb.y*tpb.z)),
+			(void*)get_kernel_function_contiguous(kernel,get_launch_bound(0,tpb.x*tpb.y*tpb.z),true),
 #else
-			(void*)get_kernel_function(kernel,get_launch_bound(0,tpb.x*tpb.y*tpb.z)),
+			(void*)get_kernel_function(kernel,get_launch_bound(0,tpb.x*tpb.y*tpb.z),true),
 #endif
 			tpb.x*tpb.y*tpb.z,
 			0
@@ -799,16 +843,19 @@ get_kernel_field_accesses()
   return accesses.data();
 }
 
-// Checks whether all accessed fields are of the default size (AC_mlocal, AcReal) and their pointers are of the form
-// base + field*default_field_bytes, i.e. what AcContiguousFieldPointers assumes.
+// Checks whether all accessed fields are of the default dimensions (AC_mlocal) and their pointers are of the form
+// base + AC_mlocal_products.xyz*coeff[field], i.e. what AcContiguousFieldPointersIn/Out assume (coeff from
+// contiguous_field_layout.h, see gen_contiguous_field_layout in codegen.c). This holds for fields of any precision.
 // Fields that are not accessed are not checked (gaps are allowed).
+template <typename Pointers>
 static bool
-get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], const bool accessed[], AcContiguousFieldPointers* res,
-                              const char* side, std::string* reason)
+get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], const bool accessed[], const bool out, Pointers* res,
+                              std::string* reason)
 {
   const AcMeshDims& dims = vba.computational_dims;
   const size_t default_count = (size_t)dims.m1.x*(size_t)dims.m1.y*(size_t)dims.m1.z;
-  const intptr_t stride      = (intptr_t)(default_count*sizeof(AcReal));
+  const long long* coeff = out ? ac_contiguous_coeff_out : ac_contiguous_coeff_in;
+  const char* side = out ? "output" : "input";
   intptr_t base = 0;
   int base_field = -1;
   const auto fail = [&](const int f, const char* why)
@@ -821,16 +868,15 @@ get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], 
     if (!accessed[f]) continue;
     if (ptrs[f] == NULL) return fail(f, "is NULL");
     if (vba.counts[f] != default_count) return fail(f, "does not have the default dimensions (AC_mlocal)");
-    if (vtxbuf_precision[f] == AC_SINGLE_PRECISION || vtxbuf_precision[f] == AC_HALF_PRECISION)
-      return fail(f, "is not of the default precision (AcReal)");
-    const intptr_t field_base = (intptr_t)ptrs[f] - (intptr_t)f*stride;
+    if (coeff[f] < 0) return fail(f, "is auxiliary (its output buffer is its input buffer)");
+    const intptr_t field_base = (intptr_t)ptrs[f] - (intptr_t)(coeff[f]*(long long)default_count);
     if (base_field < 0)
     {
       base = field_base;
       base_field = f;
     }
     else if (field_base != base)
-      return fail(f, (std::string("is not contiguous with ") + field_names[base_field]).c_str());
+      return fail(f, (std::string("is not laid out contiguously with ") + field_names[base_field]).c_str());
   }
   // base stays NULL if the kernel does not access any field on this side
   res->base = (void*)base;
@@ -870,8 +916,8 @@ get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVe
       get_packing_field_accesses(kernel, vba.on_device.kernel_input_params, &packing_accesses)
       ? packing_accesses
       : get_kernel_field_accesses()[kernel];
-  if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  &dst->in,  "input",  reason)) return false;
-  if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, &dst->out, "output", reason)) return false;
+  if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  false, &dst->in,  reason)) return false;
+  if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, true,  &dst->out, reason)) return false;
   memcpy(dst->complex_in, vba.on_device.complex_in, sizeof(dst->complex_in));
   dst->kernel_input_params = vba.on_device.kernel_input_params;
   dst->reduce_offset       = vba.on_device.reduce_offset;
@@ -887,6 +933,9 @@ launch_kernel_base(const AcKernel kernel, const int3 start, const int3 end, Vert
 {
   const int launch_bound = get_launch_bound(requested_launch_bound,tpb.x*tpb.y*tpb.z);
   (void)launch_bound;
+  //TP: kernels with thread block loops launch their variant without them if the loops would run only once
+  const bool block_loops = needs_block_loops(vba.on_device.block_factor);
+  (void)block_loops;
   if (perform_error_check)
   {
   	catch_previous_errors_debug(kernel,"launching kernel");
@@ -919,24 +968,24 @@ launch_kernel_base(const AcKernel kernel, const int3 start, const int3 end, Vert
 	if (contiguous)
 	{
 		void* args[] = {(void*)&start,(void*)&end,(void*)&contiguous_vba};
-		ERRCHK_CUDA(acLaunchCooperativeKernel((void*)get_kernel_function_contiguous(kernel,launch_bound),bpg,tpb,args,smem,stream));
+		ERRCHK_CUDA(acLaunchCooperativeKernel((void*)get_kernel_function_contiguous(kernel,launch_bound,block_loops),bpg,tpb,args,smem,stream));
 		return AC_SUCCESS;
 	}
 #endif
 #if !AC_CONTIGUOUS_KERNELS_ONLY
 	void* args[] = {(void*)&start,(void*)&end,(void*)&vba.on_device};
-	ERRCHK_CUDA(acLaunchCooperativeKernel((void*)get_kernel_function(kernel,launch_bound),bpg,tpb,args,smem,stream));
+	ERRCHK_CUDA(acLaunchCooperativeKernel((void*)get_kernel_function(kernel,launch_bound,block_loops),bpg,tpb,args,smem,stream));
 #endif
   }
   else
   {
 #if AC_CONTIGUOUS_KERNELS
 	if (contiguous)
-		KERNEL_VBA_LAUNCH(get_kernel_function_contiguous(kernel,launch_bound),bpg,tpb,smem,stream)(start,end,contiguous_vba);
+		KERNEL_VBA_LAUNCH(get_kernel_function_contiguous(kernel,launch_bound,block_loops),bpg,tpb,smem,stream)(start,end,contiguous_vba);
 	else
 #endif
 #if !AC_CONTIGUOUS_KERNELS_ONLY
-  		KERNEL_VBA_LAUNCH(get_kernel_function(kernel,launch_bound),bpg,tpb,smem,stream)(start,end,vba.on_device);
+  		KERNEL_VBA_LAUNCH(get_kernel_function(kernel,launch_bound,block_loops),bpg,tpb,smem,stream)(start,end,vba.on_device);
 #endif
 	(void)contiguous;
 	if (perform_error_check)

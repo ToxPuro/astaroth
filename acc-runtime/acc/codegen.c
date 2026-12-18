@@ -55,8 +55,6 @@ static string_vec primitive_datatypes = VEC_INITIALIZER;
 #define SIZE_T_STR    primitive_datatypes.data[6]
 #define MAX_ARRAY_RANK (10)
 
-#define KERNEL_NAME_PREFIX_DEFAULT "KERNEL"
-#define KERNEL_NAME_PREFIX_ANALYSIS "ANALYSIS_KERNEL"
 
 #if AC_USE_HIP
 const bool HIP_ON = true;
@@ -9531,6 +9529,65 @@ replace_communicated_field_accesses(ASTNode* node)
   new_identifier->type = identifier->type;
   replace_node(node,astnode_create(NODE_PRIMARY_EXPRESSION,new_identifier,NULL));
 }
+//TP: writes contiguous_field_layout.h: the byte offsets per grid point of the fields in the buffers allocated by acVBACreate
+//    (vba.cc), used by the contiguous kernel variants (AcContiguousFieldPointersIn/Out in acc_runtime.h) and checked by
+//    get_contiguous_field_pointers in acc_runtime.cu. acVBACreate places the AcReal fields first, then the single
+//    and then the half precision ones, each in Field order, and the output buffer leaves out the auxiliary fields.
+//    So for fields of the default dimensions the field f starts at base + AC_mlocal_products.xyz*coeff[f], where coeff[f]
+//    is the sum of the element sizes of the fields before f in its buffer. The offsets are written in terms of
+//    sizeof(AcReal) etc. since the precision of AcReal is not known here.
+//    coeff_out of an auxiliary field is -1: its output is its input buffer, which the output side can not address.
+//    AC_CONTIGUOUS_TRIVIAL_LAYOUT is 1 if every offset that can be used is f*sizeof(AcReal), in which case the kernels use that.
+static void
+gen_contiguous_field_layout(const size_t num_of_fields, const size_t num_of_alive_fields, const bool* is_aux,
+                            const bool* is_single, const bool* is_half)
+{
+  FILE* fp = fopen("contiguous_field_layout.h","w");
+  bool trivial = true;
+  fprintf(fp, "//TP: see gen_contiguous_field_layout in codegen.c\n");
+  for (int out = 0; out < 2; ++out)
+  {
+    int num_real = 0, num_single = 0;
+    for (size_t i = 0; i < num_of_alive_fields; ++i)
+    {
+      if (out && is_aux[i]) continue;
+      num_real   += !is_single[i] && !is_half[i];
+      num_single += is_single[i];
+    }
+    char* expr[MAX_FIELDS];
+    int rank_real = 0, rank_single = 0, rank_half = 0;
+    for (size_t i = 0; i < num_of_fields; ++i)
+    {
+      long a = 0, b = 0, c = 0;
+      if (i >= num_of_alive_fields)
+      {
+        expr[i] = strdup("0");
+        continue;
+      }
+      if (out && is_aux[i])
+      {
+        expr[i] = strdup("-1");
+        continue;
+      }
+      if (is_single[i])     { a = num_real; b = rank_single++; }
+      else if (is_half[i])  { a = num_real; b = num_single; c = rank_half++; }
+      else                  { a = rank_real++; }
+      trivial &= a == (long)i && b == 0 && c == 0;
+      my_asprintf(&expr[i], "%ld*(long long)sizeof(AcReal)+%ld*(long long)sizeof(float)+%ld*(long long)sizeof(__half)", a, b, c);
+    }
+    for (int device = 0; device < 2; ++device)
+    {
+      fprintf(fp, "static %sconst long long ac_contiguous_coeff_%s%s[] __attribute__((unused)) = {",
+              device ? "__device__ " : "", out ? "out" : "in", device ? "_device" : "");
+      for (size_t i = 0; i < num_of_fields; ++i) fprintf(fp, "%s,", expr[i]);
+      fprintf(fp, "0};\n");
+    }
+    for (size_t i = 0; i < num_of_fields; ++i) free(expr[i]);
+  }
+  fprintf(fp, "#define AC_CONTIGUOUS_TRIVIAL_LAYOUT (%d)\n", trivial);
+  fclose(fp);
+}
+
 static void
 gen_field_info(FILE* fp)
 {
@@ -9778,6 +9835,7 @@ gen_field_info(FILE* fp)
   }
   fprintf(fp, "};");
 
+  gen_contiguous_field_layout(num_of_fields, num_of_alive_fields, field_is_auxiliary, field_is_single_precision, field_is_half_precision);
 
   FILE* fp_vtxbuf_is_comm_func = fopen("vtxbuf_is_communicated_func.h","w");
   fprintf(fp_vtxbuf_is_comm_func ,"static __device__ constexpr __forceinline__ bool is_communicated(Field field) {\n"
