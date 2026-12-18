@@ -195,50 +195,39 @@ typedef struct {
 } DeviceVertexBufferArray;
 
 #ifdef __cplusplus
-// Byte offset of the field from the base pointer of the buffers of AcContiguousFieldPointersIn/Out (OUT selects which):
-// AC_mlocal_products.xyz times the coefficient of the field in contiguous_field_layout.h (see gen_contiguous_field_layout
-// in codegen.c). Defined in user_kernel.h (needs the device mesh info).
-template <bool OUT, typename T>
-static __device__ __forceinline__ long long ac_contiguous_field_offset_bytes(const T field);
+// The address of the field in the contiguous field buffer at base (see AcContiguousFieldPointers).
+// Defined in user_kernel.h (needs the device mesh info).
+template <typename T>
+static __device__ __forceinline__ void* ac_contiguous_field_address(void* base, const T field);
 #endif
 
 // Field pointers of a buffer side (in or out) for fields that all have the default dimensions (AC_mlocal)
-// and that are laid out as acVBACreate (vba.cc) lays them out: the AcReal fields back to back, followed by the single and
-// the half precision fields. The pointer of field f is base + ac_contiguous_field_offset_bytes<OUT>(f), where the offset
-// is known at compile time for compile-time f.
+// and that are laid out as acVBACreate (vba.cc) lays them out: the non-auxiliary AcReal fields back to back, followed by
+// the single and the half precision ones, at the same offsets in the input and the output buffer, and the auxiliary
+// fields in the same way in a region of their own that is never swapped. The pointer of a non-auxiliary field f is
+// base + AC_mlocal_products.xyz*ac_contiguous_coeff[f] and the pointer of an auxiliary field is the same from
+// d_ac_contiguous_aux_base (see gen_contiguous_field_layout in codegen.c), known at compile time for compile-time f.
 // Lets the contiguous kernel variants pass a single pointer instead of NUM_VTXBUF_HANDLES pointers.
 // vba.in[f] / vba.out[f] keep working in the generated kernels through operator[].
 // Tagged since an anonymous struct with a member template is not C-compatible (clang -Wnon-c-typedef-for-linkage).
-typedef struct AcContiguousFieldPointersIn {
+typedef struct AcContiguousFieldPointers {
     void* base;
 #ifdef __cplusplus
     template <typename T>
     __device__ __forceinline__ void*
     operator[](const T field) const
     {
-        return (void*)((char*)base + ac_contiguous_field_offset_bytes<false>(field));
+        return ac_contiguous_field_address(base, field);
     }
 #endif
-} AcContiguousFieldPointersIn;
-
-typedef struct AcContiguousFieldPointersOut {
-    void* base;
-#ifdef __cplusplus
-    template <typename T>
-    __device__ __forceinline__ void*
-    operator[](const T field) const
-    {
-        return (void*)((char*)base + ac_contiguous_field_offset_bytes<true>(field));
-    }
-#endif
-} AcContiguousFieldPointersOut;
+} AcContiguousFieldPointers;
 
 // Same as DeviceVertexBufferArray but with the in/out field pointer arrays
-// replaced by AcContiguousFieldPointersIn/Out. Passed to the *_contiguous kernel variants
+// replaced by AcContiguousFieldPointers. Passed to the *_contiguous kernel variants
 // when all fields used by the kernel are of the default size and laid out as above (see get_contiguous_vba in acc_runtime.cu).
 typedef struct {
-    AcContiguousFieldPointersIn in;
-    AcContiguousFieldPointersOut out;
+    AcContiguousFieldPointers in;
+    AcContiguousFieldPointers out;
     AcComplex* complex_in[NUM_COMPLEX_FIELDS+1];
     acKernelInputParams kernel_input_params;
     int reduce_offset;

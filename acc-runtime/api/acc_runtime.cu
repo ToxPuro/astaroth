@@ -228,6 +228,21 @@ get_smem(const AcKernel kernel, const Volume tpb, const size_t stencil_order,
 */
 
 __device__ __constant__ AcMeshInfoScalars d_mesh_info;
+//TP: the address of the first auxiliary field in the vertex buffers (see acVBACreate in vba.cc), through which the contiguous
+//    kernel variants address the auxiliary fields (see ac_contiguous_field_address in user_kernel.h). The auxiliary fields
+//    are never swapped, so it stays the same for the lifetime of the VertexBufferArray. Also kept on the host for get_contiguous_vba.
+__device__ __constant__ char* d_ac_contiguous_aux_base;
+static char* ac_contiguous_aux_base = NULL;
+void
+ac_set_contiguous_aux_base(char* base)
+{
+  ac_contiguous_aux_base = base;
+#if AC_CPU_BUILD
+  ERRCHK_CUDA_ALWAYS(acMemcpyToSymbol(&d_ac_contiguous_aux_base, &base, sizeof(base), 0, cudaMemcpyHostToDevice));
+#else
+  ERRCHK_CUDA_ALWAYS(acMemcpyToSymbol(d_ac_contiguous_aux_base, &base, sizeof(base), 0, cudaMemcpyHostToDevice));
+#endif
+}
 //TP: We do this ugly macro because I want to keep the generated headers the same if we are compiling cpu analysis and for the actual gpu comp
 #define DECLARE_GMEM_ARRAY(DATATYPE, DEFINE_NAME, ARR_NAME) __device__ __constant__ DATATYPE* AC_INTERNAL_gmem_##DEFINE_NAME##_arrays_##ARR_NAME 
 #define DECLARE_CONST_DIMS_GMEM_ARRAY(DATATYPE, DEFINE_NAME, ARR_NAME, LEN) __device__ DATATYPE AC_INTERNAL_gmem_##DEFINE_NAME##_arrays_##ARR_NAME[LEN]
@@ -843,22 +858,20 @@ get_kernel_field_accesses()
   return accesses.data();
 }
 
-// Checks whether all accessed fields are of the default dimensions (AC_mlocal) and their pointers are of the form
-// base + AC_mlocal_products.xyz*coeff[field], i.e. what AcContiguousFieldPointersIn/Out assume (coeff from
-// contiguous_field_layout.h, see gen_contiguous_field_layout in codegen.c). This holds for fields of any precision.
-// Fields that are not accessed are not checked (gaps are allowed).
-template <typename Pointers>
+// Checks whether all accessed fields are of the default dimensions (AC_mlocal) and their pointers are what
+// AcContiguousFieldPointers assumes (see ac_contiguous_field_address in user_kernel.h): base + AC_mlocal_products.xyz*coeff[field]
+// for the non-auxiliary fields, with the same base for all of them, and the same from ac_contiguous_aux_base for the
+// auxiliary ones (coeff from contiguous_field_layout.h, see gen_contiguous_field_layout in codegen.c).
+// This holds for fields of any precision. Fields that are not accessed are not checked (gaps are allowed).
 static bool
-get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], const bool accessed[], const bool out, Pointers* res,
-                              std::string* reason)
+get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], const bool accessed[], AcContiguousFieldPointers* res,
+                              const char* side, std::string* reason)
 {
   const AcMeshDims& dims = vba.computational_dims;
-  const size_t default_count = (size_t)dims.m1.x*(size_t)dims.m1.y*(size_t)dims.m1.z;
-  const long long* coeff = out ? ac_contiguous_coeff_out : ac_contiguous_coeff_in;
-  const char* side = out ? "output" : "input";
+  const long long default_count = (long long)dims.m1.x*(long long)dims.m1.y*(long long)dims.m1.z;
   intptr_t base = 0;
   int base_field = -1;
-  const auto fail = [&](const int f, const char* why)
+  const auto fail = [&](const int f, const std::string& why)
   {
     if (reason) *reason = std::string(side) + " field " + field_names[f] + " " + why;
     return false;
@@ -867,18 +880,24 @@ get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], 
   {
     if (!accessed[f]) continue;
     if (ptrs[f] == NULL) return fail(f, "is NULL");
-    if (vba.counts[f] != default_count) return fail(f, "does not have the default dimensions (AC_mlocal)");
-    if (coeff[f] < 0) return fail(f, "is auxiliary (its output buffer is its input buffer)");
-    const intptr_t field_base = (intptr_t)ptrs[f] - (intptr_t)(coeff[f]*(long long)default_count);
+    if (vba.counts[f] != (size_t)default_count) return fail(f, "does not have the default dimensions (AC_mlocal)");
+    const intptr_t offset = (intptr_t)(ac_contiguous_coeff[f]*default_count);
+    if (ac_contiguous_is_aux[f])
+    {
+      if ((intptr_t)ptrs[f] != (intptr_t)ac_contiguous_aux_base + offset)
+        return fail(f, "is auxiliary but not where the auxiliary fields are laid out (see acVBACreate)");
+      continue;
+    }
+    const intptr_t field_base = (intptr_t)ptrs[f] - offset;
     if (base_field < 0)
     {
       base = field_base;
       base_field = f;
     }
     else if (field_base != base)
-      return fail(f, (std::string("is not laid out contiguously with ") + field_names[base_field]).c_str());
+      return fail(f, std::string("is not laid out contiguously with ") + field_names[base_field]);
   }
-  // base stays NULL if the kernel does not access any field on this side
+  // base stays NULL if the kernel does not access any non-auxiliary field on this side
   res->base = (void*)base;
   return true;
 }
@@ -916,8 +935,8 @@ get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVe
       get_packing_field_accesses(kernel, vba.on_device.kernel_input_params, &packing_accesses)
       ? packing_accesses
       : get_kernel_field_accesses()[kernel];
-  if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  false, &dst->in,  reason)) return false;
-  if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, true,  &dst->out, reason)) return false;
+  if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  &dst->in,  "input",  reason)) return false;
+  if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, &dst->out, "output", reason)) return false;
   memcpy(dst->complex_in, vba.on_device.complex_in, sizeof(dst->complex_in));
   dst->kernel_input_params = vba.on_device.kernel_input_params;
   dst->reduce_offset       = vba.on_device.reduce_offset;

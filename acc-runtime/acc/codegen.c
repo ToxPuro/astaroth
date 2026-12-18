@@ -9407,6 +9407,9 @@ get_field_halos(const ASTNode* node)
 	get_field_qualifier_recursive(node,&res,HALO_STR);
 	return res;
 }
+//TP: whether any field has the field_order qualifier. Then the fields are kept in the vertex buffers in Field order
+//    (apart from the grouping by precision) and the auxiliary fields are not moved to the end (see AC_AUX_FIELDS_AT_END)
+static bool field_order_used = false;
 static void
 get_field_order(const ASTNode* node)
 {
@@ -9415,6 +9418,8 @@ get_field_order(const ASTNode* node)
 	get_field_qualifier_recursive(node,&tmp,FIELD_ORDER_STR);
 	for(size_t i = 0; i < tmp.size; ++i)
 		push_int(&tmp2,atoi(tmp.data[i]));
+	field_order_used = false;
+	for(size_t i = 0; i < tmp2.size; ++i) field_order_used |= tmp2.data[i] != -1;
         free_int_vec(&user_remappings);
 	if(tmp.size != tmp2.size) fatal("Should be the same size!\n");
 	int_vec tmp3 = VEC_INITIALIZER;
@@ -9530,61 +9535,70 @@ replace_communicated_field_accesses(ASTNode* node)
   replace_node(node,astnode_create(NODE_PRIMARY_EXPRESSION,new_identifier,NULL));
 }
 //TP: writes contiguous_field_layout.h: the byte offsets per grid point of the fields in the buffers allocated by acVBACreate
-//    (vba.cc), used by the contiguous kernel variants (AcContiguousFieldPointersIn/Out in acc_runtime.h) and checked by
-//    get_contiguous_field_pointers in acc_runtime.cu. acVBACreate places the AcReal fields first, then the single
-//    and then the half precision ones, each in Field order, and the output buffer leaves out the auxiliary fields.
-//    So for fields of the default dimensions the field f starts at base + AC_mlocal_products.xyz*coeff[f], where coeff[f]
-//    is the sum of the element sizes of the fields before f in its buffer. The offsets are written in terms of
+//    (vba.cc), used by the contiguous kernel variants (ac_contiguous_field_address in user_kernel.h) and checked by
+//    get_contiguous_field_pointers in acc_runtime.cu. acVBACreate places the non-auxiliary fields as AcReal fields first,
+//    then the single and then the half precision ones, each in Field order, at the same offsets in the input and the output
+//    buffer, and the auxiliary fields in the same way in a region of their own (at d_ac_contiguous_aux_base).
+//    So for fields of the default dimensions the field f starts at base + AC_mlocal_products.xyz*ac_contiguous_coeff[f],
+//    where base is the in/out base for non-auxiliary fields and the auxiliary base for auxiliary ones, and ac_contiguous_coeff[f]
+//    is the sum of the element sizes of the fields before f in its region. The offsets are written in terms of
 //    sizeof(AcReal) etc. since the precision of AcReal is not known here.
-//    coeff_out of an auxiliary field is -1: its output is its input buffer, which the output side can not address.
-//    AC_CONTIGUOUS_TRIVIAL_LAYOUT is 1 if every offset that can be used is f*sizeof(AcReal), in which case the kernels use that.
+//    If field_order is used (AC_AUX_FIELDS_AT_END is 0) the auxiliary fields stay in their place in the input buffer and
+//    are not in the output buffer, so the region of the auxiliary fields is the whole input buffer (d_ac_contiguous_aux_base
+//    is its start) and the offsets are the ones in the input buffer. The non-auxiliary fields after an auxiliary one are then
+//    at different offsets in the output buffer, which get_contiguous_field_pointers detects (the non-contiguous variant is used).
+//    AC_CONTIGUOUS_TRIVIAL_LAYOUT is 1 if there are no auxiliary fields and every offset is f*sizeof(AcReal),
+//    in which case the kernels use that. AC_CONTIGUOUS_HAS_AUX tells whether any field is auxiliary.
 static void
 gen_contiguous_field_layout(const size_t num_of_fields, const size_t num_of_alive_fields, const bool* is_aux,
                             const bool* is_single, const bool* is_half)
 {
   FILE* fp = fopen("contiguous_field_layout.h","w");
   bool trivial = true;
+  bool has_aux = false;
   fprintf(fp, "//TP: see gen_contiguous_field_layout in codegen.c\n");
-  for (int out = 0; out < 2; ++out)
+  // [auxiliary]: the number of AcReal and single precision fields in the region
+  int num_real[2] = {0,0}, num_single[2] = {0,0};
+  // The region of the field: with field_order the auxiliary fields are in their place among the other fields
+  #define AC_FIELD_REGION(i) (field_order_used ? 0 : is_aux[i])
+  for (size_t i = 0; i < num_of_alive_fields; ++i)
   {
-    int num_real = 0, num_single = 0;
-    for (size_t i = 0; i < num_of_alive_fields; ++i)
-    {
-      if (out && is_aux[i]) continue;
-      num_real   += !is_single[i] && !is_half[i];
-      num_single += is_single[i];
-    }
-    char* expr[MAX_FIELDS];
-    int rank_real = 0, rank_single = 0, rank_half = 0;
-    for (size_t i = 0; i < num_of_fields; ++i)
-    {
-      long a = 0, b = 0, c = 0;
-      if (i >= num_of_alive_fields)
-      {
-        expr[i] = strdup("0");
-        continue;
-      }
-      if (out && is_aux[i])
-      {
-        expr[i] = strdup("-1");
-        continue;
-      }
-      if (is_single[i])     { a = num_real; b = rank_single++; }
-      else if (is_half[i])  { a = num_real; b = num_single; c = rank_half++; }
-      else                  { a = rank_real++; }
-      trivial &= a == (long)i && b == 0 && c == 0;
-      my_asprintf(&expr[i], "%ld*(long long)sizeof(AcReal)+%ld*(long long)sizeof(float)+%ld*(long long)sizeof(__half)", a, b, c);
-    }
-    for (int device = 0; device < 2; ++device)
-    {
-      fprintf(fp, "static %sconst long long ac_contiguous_coeff_%s%s[] __attribute__((unused)) = {",
-              device ? "__device__ " : "", out ? "out" : "in", device ? "_device" : "");
-      for (size_t i = 0; i < num_of_fields; ++i) fprintf(fp, "%s,", expr[i]);
-      fprintf(fp, "0};\n");
-    }
-    for (size_t i = 0; i < num_of_fields; ++i) free(expr[i]);
+    num_real[AC_FIELD_REGION(i)]   += !is_single[i] && !is_half[i];
+    num_single[AC_FIELD_REGION(i)] += is_single[i];
+    has_aux |= is_aux[i];
   }
+  char* expr[MAX_FIELDS];
+  int rank_real[2] = {0,0}, rank_single[2] = {0,0}, rank_half[2] = {0,0};
+  for (size_t i = 0; i < num_of_fields; ++i)
+  {
+    if (i >= num_of_alive_fields)
+    {
+      expr[i] = strdup("0");
+      continue;
+    }
+    const int r = AC_FIELD_REGION(i);
+    long a = 0, b = 0, c = 0;
+    if (is_single[i])     { a = num_real[r]; b = rank_single[r]++; }
+    else if (is_half[i])  { a = num_real[r]; b = num_single[r]; c = rank_half[r]++; }
+    else                  { a = rank_real[r]++; }
+    trivial &= !is_aux[i] && a == (long)i && b == 0 && c == 0;
+    my_asprintf(&expr[i], "%ld*(long long)sizeof(AcReal)+%ld*(long long)sizeof(float)+%ld*(long long)sizeof(__half)", a, b, c);
+  }
+  for (int device = 0; device < 2; ++device)
+  {
+    const char* qual = device ? "__device__ " : "";
+    const char* suffix = device ? "_device" : "";
+    fprintf(fp, "static %sconst long long ac_contiguous_coeff%s[] __attribute__((unused)) = {", qual, suffix);
+    for (size_t i = 0; i < num_of_fields; ++i) fprintf(fp, "%s,", expr[i]);
+    fprintf(fp, "0};\n");
+    fprintf(fp, "static %sconst bool ac_contiguous_is_aux%s[] __attribute__((unused)) = {", qual, suffix);
+    for (size_t i = 0; i < num_of_fields; ++i) fprintf(fp, "%s,", i < num_of_alive_fields && is_aux[i] ? "true" : "false");
+    fprintf(fp, "false};\n");
+  }
+  #undef AC_FIELD_REGION
+  for (size_t i = 0; i < num_of_fields; ++i) free(expr[i]);
   fprintf(fp, "#define AC_CONTIGUOUS_TRIVIAL_LAYOUT (%d)\n", trivial);
+  fprintf(fp, "#define AC_CONTIGUOUS_HAS_AUX (%d)\n", has_aux);
   fclose(fp);
 }
 
@@ -9751,6 +9765,8 @@ gen_field_info(FILE* fp)
   	fprintf(fp_enums, "#define NUM_REAL_FIELDS (%ld)\n", num_of_alive_fields-num_of_single_precision_fields-num_of_half_precision_fields);
 	fprintf(fp_enums, "#define NUM_ALL_FIELDS (%ld)\n",num_of_fields);
   	fprintf(fp_enums, "#define NUM_DEAD_FIELDS (%ld)\n", num_of_fields-num_of_alive_fields);
+  	//TP: see acVBACreate in vba.cc and gen_contiguous_field_layout
+  	fprintf(fp_enums, "#define AC_AUX_FIELDS_AT_END (%d)\n", !field_order_used);
   	fprintf(fp_enums, "#define NUM_COMMUNICATED_FIELDS (%d)\n", num_of_communicated_fields);
   	//Communicated_fields[i] is the i'th field (in Field enum order) for which vtxbuf_is_communicated is true
   	//Before the analysis the communicated fields are not known yet: list all fields so that the accesses

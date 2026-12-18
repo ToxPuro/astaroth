@@ -355,6 +355,9 @@ init_scratchpads(VertexBufferArray* vba)
     }
 }
 
+//TP: defined in acc_runtime.cu, see d_ac_contiguous_aux_base
+void ac_set_contiguous_aux_base(char* base);
+
 static char* vba_in_buff  = NULL;
 static char* vba_out_buff = NULL;
 
@@ -404,12 +407,17 @@ acVBACreate(const AcMeshInfo config)
   vba.computational_dims = acGetMeshDims(config);
   vba.on_device.reduction_tile = get_default_reduction_tile(vba);
 
-  size_t real_in_bytes  = 0;
-  size_t real_out_bytes = 0;
-  size_t single_in_bytes  = 0;
-  size_t single_out_bytes = 0;
-  size_t half_in_bytes  = 0;
-  size_t half_out_bytes = 0;
+  //TP: the buffers are laid out as [AcReal fields][single precision fields][half precision fields] of the non-auxiliary
+  //    fields, each in Field order, in both vba_in_buff and vba_out_buff, and vba_in_buff continues with the auxiliary fields
+  //    in the same order (their output is their input). Thus the non-auxiliary fields are at the same offsets in both
+  //    buffers, whichever way they have been swapped, and the auxiliary fields are always at the same addresses.
+  //    The contiguous kernel variants rely on this (see gen_contiguous_field_layout in codegen.c and ac_contiguous_aux_base).
+  //    If field_order is used (AC_AUX_FIELDS_AT_END is 0) the auxiliary fields are not moved but stay in their place in vba_in_buff
+  //    and vba_out_buff leaves them out, as the user expects the fields to be in the declared order.
+  //    The indices are [auxiliary region][precision: 0 AcReal, 1 single, 2 half]
+  size_t region_bytes[2][3] = {{0,0,0},{0,0,0}};
+  //TP: the sizes of the precision regions of vba_out_buff, which has no auxiliary fields
+  size_t out_region_bytes[3] = {0,0,0};
   for(int i = 0; i  < NUM_FIELDS; ++i)
   {
   	vba.dims[i]    = acGetMeshDims(config,Field(i));
@@ -421,25 +429,14 @@ acVBACreate(const AcMeshInfo config)
 			);
   	vba.counts[i]         = count;
   	vba.bytes[i]          = bytes;
-	if(vtxbuf_precision[i] == AC_SINGLE_PRECISION)
-	{
-		single_in_bytes  += vba.bytes[i];
-		if(vtxbuf_is_auxiliary[i]) continue;
-		single_out_bytes += vba.bytes[i];
-	}
-	else if(vtxbuf_precision[i] == AC_HALF_PRECISION)
-	{
-		half_in_bytes  += vba.bytes[i];
-		if(vtxbuf_is_auxiliary[i]) continue;
-		half_out_bytes += vba.bytes[i];
-	}
-	else
-	{
-		real_in_bytes  += vba.bytes[i];
-		if(vtxbuf_is_auxiliary[i]) continue;
-		real_out_bytes += vba.bytes[i];
-	}
+	const int prec = vtxbuf_precision[i] == AC_SINGLE_PRECISION ? 1 : vtxbuf_precision[i] == AC_HALF_PRECISION ? 2 : 0;
+	region_bytes[vtxbuf_is_auxiliary[i] && AC_AUX_FIELDS_AT_END ? 1 : 0][prec] += bytes;
+	if(!vtxbuf_is_auxiliary[i]) out_region_bytes[prec] += bytes;
   }
+  //TP: in_main_bytes is the size of the part of vba_in_buff before the auxiliary region (all of it without AC_AUX_FIELDS_AT_END)
+  const size_t in_main_bytes = region_bytes[0][0] + region_bytes[0][1] + region_bytes[0][2];
+  const size_t aux_bytes     = region_bytes[1][0] + region_bytes[1][1] + region_bytes[1][2];
+  const size_t out_bytes     = out_region_bytes[0] + out_region_bytes[1] + out_region_bytes[2];
   for(int p = 0; p < NUM_PROFILES; ++p)
   {
 	  vba.profile_dims[p] = acGetMeshDims(config);
@@ -456,8 +453,7 @@ acVBACreate(const AcMeshInfo config)
 
   if(!AC_CPU_BUILD)
   {
-    const size_t total_bytes = real_in_bytes  + single_in_bytes  + half_in_bytes
-                             +real_out_bytes + single_out_bytes + half_out_bytes;
+    const size_t total_bytes = in_main_bytes + aux_bytes + out_bytes;
     const size_t free_mem = get_free_mem();
     if(total_bytes > free_mem)
     {
@@ -477,8 +473,7 @@ acVBACreate(const AcMeshInfo config)
     }
   }
 
-  const size_t in_bytes  = real_in_bytes + single_in_bytes + half_in_bytes;
-  const size_t out_bytes = real_out_bytes + single_out_bytes + half_out_bytes;
+  const size_t in_bytes  = in_main_bytes + aux_bytes;
   acDeviceMalloc((void**)&vba_in_buff,in_bytes);
   acDeviceMalloc((void**)&vba_out_buff,out_bytes);
   if((vba_in_buff == NULL && in_bytes != 0) || (vba_out_buff == NULL && out_bytes != 0))
@@ -491,78 +486,38 @@ acVBACreate(const AcMeshInfo config)
   }
 
 
-  AcReal* vba_real_in_buff  = (AcReal*)vba_in_buff;
-  AcReal* vba_real_out_buff = (AcReal*)vba_out_buff;
-
-  float* vba_single_in_buff  = (float*)(vba_in_buff + real_in_bytes);
-  float* vba_single_out_buff = (float*)(vba_out_buff + real_out_bytes);
-
-  __half* vba_half_in_buff  = (__half*)(vba_in_buff + real_in_bytes + single_in_bytes);
-  __half* vba_half_out_buff = (__half*)(vba_out_buff + real_out_bytes + single_out_bytes);
-
-
-  size_t out_offset = 0;
-  size_t in_offset = 0;
-  size_t single_out_offset = 0;
-  size_t single_in_offset = 0;
-  size_t half_out_offset = 0;
-  size_t half_in_offset = 0;
+  // Offsets of the regions, see the layout above: the auxiliary ones are in vba_in_buff after the non-auxiliary fields.
+  // in_offset is the offset in vba_in_buff and out_offset in vba_out_buff of the next field of the region
+  size_t in_offset[2][3], out_offset[3];
+  in_offset[0][0] = 0;
+  in_offset[0][1] = region_bytes[0][0];
+  in_offset[0][2] = region_bytes[0][0] + region_bytes[0][1];
+  in_offset[1][0] = in_main_bytes;
+  in_offset[1][1] = in_main_bytes + region_bytes[1][0];
+  in_offset[1][2] = in_main_bytes + region_bytes[1][0] + region_bytes[1][1];
+  out_offset[0] = 0;
+  out_offset[1] = out_region_bytes[0];
+  out_offset[2] = out_region_bytes[0] + out_region_bytes[1];
   for (size_t i = 0; i < NUM_VTXBUF_HANDLES; ++i) {
-    if(vtxbuf_precision[i] == AC_SINGLE_PRECISION)
+    const int prec = vtxbuf_precision[i] == AC_SINGLE_PRECISION ? 1 : vtxbuf_precision[i] == AC_HALF_PRECISION ? 2 : 0;
+    const bool aux = vtxbuf_is_auxiliary[i];
+    const int region = aux && AC_AUX_FIELDS_AT_END;
+    vba.on_device.in[i] = vba_in_buff + in_offset[region][prec];
+    ERRCHK_ALWAYS(vba.on_device.in[i] != NULL);
+    in_offset[region][prec] += vba.bytes[i];
+    if (aux)
     {
-      vba.on_device.in[i] = vba_single_in_buff + single_in_offset;
-      ERRCHK_ALWAYS(vba.on_device.in[i] != NULL);
-      single_in_offset += vba.counts[i];
-      if (vtxbuf_is_auxiliary[i])
-      {
-        vba.on_device.out[i] = vba.on_device.in[i];
-        ERRCHK_ALWAYS(vba.on_device.out[i] != NULL);
-      }else{
-        vba.on_device.out[i] = (vba_single_out_buff + single_out_offset);
-        single_out_offset += vba.counts[i];
-        if(vba.on_device.out[i] == NULL)
-        {
-         	 ERRCHK_ALWAYS(vba.on_device.out[i] != NULL);
-        }
-      }
-    }
-    else if(vtxbuf_precision[i] == AC_HALF_PRECISION)
-    {
-      vba.on_device.in[i] = vba_half_in_buff + half_in_offset;
-      ERRCHK_ALWAYS(vba.on_device.in[i] != NULL);
-      half_in_offset += vba.counts[i];
-      if (vtxbuf_is_auxiliary[i])
-      {
-        vba.on_device.out[i] = vba.on_device.in[i];
-        ERRCHK_ALWAYS(vba.on_device.out[i] != NULL);
-      }else{
-        vba.on_device.out[i] = (vba_half_out_buff + half_out_offset);
-        half_out_offset += vba.counts[i];
-        if(vba.on_device.out[i] == NULL)
-        {
-         	 ERRCHK_ALWAYS(vba.on_device.out[i] != NULL);
-        }
-      }
+      vba.on_device.out[i] = vba.on_device.in[i];
     }
     else
     {
-      vba.on_device.in[i] = vba_real_in_buff + in_offset;
-      ERRCHK_ALWAYS(vba.on_device.in[i] != NULL);
-      in_offset += vba.counts[i];
-      if (vtxbuf_is_auxiliary[i])
-      {
-        vba.on_device.out[i] = vba.on_device.in[i];
-        ERRCHK_ALWAYS(vba.on_device.out[i] != NULL);
-      }else{
-        vba.on_device.out[i] = (vba_real_out_buff + out_offset);
-        out_offset += vba.counts[i];
-        if(vba.on_device.out[i] == NULL)
-        {
-         	 ERRCHK_ALWAYS(vba.on_device.out[i] != NULL);
-        }
-      }
+      vba.on_device.out[i] = vba_out_buff + out_offset[prec];
+      out_offset[prec] += vba.bytes[i];
     }
+    ERRCHK_ALWAYS(vba.on_device.out[i] != NULL);
   }
+  //TP: see gen_contiguous_field_layout in codegen.c
+  ac_set_contiguous_aux_base(AC_AUX_FIELDS_AT_END ? vba_in_buff + in_main_bytes : vba_in_buff);
 
   // Note: should be moved out when refactoring VBA to KernelParameterArray
   vba.on_device.profiles = acPBACreate(vba.profile_dims);

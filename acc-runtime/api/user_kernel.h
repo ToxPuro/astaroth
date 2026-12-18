@@ -51,17 +51,24 @@ extern __device__ AcReal stencils[NUM_STENCILS][STENCIL_DEPTH][STENCIL_HEIGHT][S
 
 #include "dconst_decl.h"
 
-// See AcContiguousFieldPointersIn/Out in acc_runtime.h
+// See AcContiguousFieldPointers in acc_runtime.h
 #include "contiguous_field_layout.h"
-template <bool OUT, typename T>
-static __device__ __forceinline__ long long
-ac_contiguous_field_offset_bytes(const T field)
+extern __device__ __constant__ char* d_ac_contiguous_aux_base;
+template <typename T>
+static __device__ __forceinline__ void*
+ac_contiguous_field_address(void* base, const T field)
 {
 #if AC_CONTIGUOUS_TRIVIAL_LAYOUT
-  //TP: all fields that can be accessed through the contiguous pointers are AcReal and back to back in Field order
-  return (long long)(field) * (long long)VAL(AC_mlocal_products).xyz * (long long)sizeof(AcReal);
+  //TP: all fields are non-auxiliary AcReal fields back to back in Field order
+  return (char*)base + (long long)(field) * (long long)VAL(AC_mlocal_products).xyz * (long long)sizeof(AcReal);
 #else
-  return (long long)VAL(AC_mlocal_products).xyz * (OUT ? ac_contiguous_coeff_out_device[(int)(field)] : ac_contiguous_coeff_in_device[(int)(field)]);
+#if AC_CONTIGUOUS_HAS_AUX
+  //TP: the auxiliary fields are never swapped so they are always addressed from the same base
+  char* const region = ac_contiguous_is_aux_device[(int)(field)] ? d_ac_contiguous_aux_base : (char*)base;
+#else
+  char* const region = (char*)base;
+#endif
+  return region + (long long)VAL(AC_mlocal_products).xyz * ac_contiguous_coeff_device[(int)(field)];
 #endif
 }
 #include "get_address.h"

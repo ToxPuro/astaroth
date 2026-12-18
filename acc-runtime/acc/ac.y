@@ -1160,7 +1160,7 @@ free_kernel_constants(kernel_constants_info* info)
 //        KERNEL_PREFIX KERNEL_foo_contiguous(..., DeviceVertexBufferArrayContiguous vba){KERNEL_foo_ac_body(start,end,vba);}
 //        template <typename AcVbaT> static __device__ __forceinline__ void KERNEL_foo_ac_body(..., const AcVbaT& vba){body}
 //    The body does not need to change since vba.in[f] / vba.out[f] work for both VBA types
-//    (AcContiguousFieldPointersIn/Out have operator[]).
+//    (AcContiguousFieldPointers has operator[]).
 //    With AC_LAUNCH_BOUND_VARIANTS the same body is also wrapped in kernels with __launch_bounds__(B) for each B in
 //    AC_LAUNCH_BOUNDS (KERNEL_foo_lbB and KERNEL_foo_contiguous_lbB), from which the autotuner picks per launch.
 //    For B == MAX_THREADS_PER_BLOCK the default wrapper is used instead (see AC_LB_NAME_B in user_kernel_declarations.h).
