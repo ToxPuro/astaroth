@@ -1650,7 +1650,7 @@ acDeviceReduceAverages(const Device device, const Stream stream, const Profile p
 {
     if constexpr (NUM_PROFILES == 0) return AC_FAILURE;
     return acReduceProfile(prof,
-			   device->vba.profile_reduce_buffers[prof],
+			   acVBAGetProfileReduceBuffer(device->vba,prof),
 			   device->vba.on_device.profiles.in[prof],
 			   device->streams[stream]
 		    );
@@ -1993,7 +1993,7 @@ acDeviceGetProfileReduceBuffer(const Device device, const Profile prof)
 {
 	if constexpr (NUM_PROFILES == 0)
 		ERRCHK_ALWAYS(NUM_PROFILES > 0);
-	return device->vba.profile_reduce_buffers[prof];
+	return acVBAGetProfileReduceBuffer(device->vba,prof);
 }
 
 AcReal*

@@ -806,50 +806,38 @@ grid_gather_best_measurement(const AcAutotuneMeasurement local_best)
 {
         ERRCHK_ALWAYS(grid.initialized);
         std::vector<float> time_buffer(ac_nprocs());
-        std::vector<int> x_dim(ac_nprocs());
-        std::vector<int> y_dim(ac_nprocs());
-        std::vector<int> z_dim(ac_nprocs());
-
-        int tpb_x = local_best.tpb.x;
-        int tpb_y = local_best.tpb.y;
-        int tpb_z = local_best.tpb.z;
-        MPI_Gather(&tpb_x,1,MPI_INT,x_dim.data(),1,MPI_INT,0,astaroth_comm);
-        MPI_Gather(&tpb_y,1,MPI_INT,y_dim.data(),1,MPI_INT,0,astaroth_comm);
-        MPI_Gather(&tpb_z,1,MPI_INT,z_dim.data(),1,MPI_INT,0,astaroth_comm);
+        //TP: tpb and block factor packed together
+        constexpr int n_ints = 6;
+        std::vector<int> config_buffer(n_ints*ac_nprocs());
+        const int local_config[n_ints] =
+        {
+                (int)local_best.tpb.x,(int)local_best.tpb.y,(int)local_best.tpb.z,
+                local_best.block_factor.x,local_best.block_factor.y,local_best.block_factor.z
+        };
+        MPI_Gather(local_config,n_ints,MPI_INT,config_buffer.data(),n_ints,MPI_INT,0,astaroth_comm);
         MPI_Gather(&local_best.time,1,MPI_FLOAT,time_buffer.data(),1,MPI_FLOAT,0,astaroth_comm);
 
-        dim3 first_tpb{(unsigned int)x_dim[0],(unsigned int)y_dim[0],(unsigned int)z_dim[0]};
-        AcAutotuneMeasurement res{time_buffer[0], first_tpb};
+        float best_time = INFINITY;
+        int best_config[n_ints] = {0,0,0,0,0,0};
         if(ac_pid() == 0)
         {
+                best_time = time_buffer[0];
+                for(int j = 0; j < n_ints; ++j) best_config[j] = config_buffer[j];
                 for(int i = 0; i < ac_nprocs(); ++i)
                 {
-                        if(time_buffer[i]  < res.time)
+                        if(time_buffer[i]  < best_time)
                         {
-                                res.time = time_buffer[i];
-                                dim3 res_tpb{(unsigned int)x_dim[i],(unsigned int)y_dim[i],(unsigned int)z_dim[i]};
-                                res.tpb = res_tpb;
+                                best_time = time_buffer[i];
+                                for(int j = 0; j < n_ints; ++j) best_config[j] = config_buffer[n_ints*i + j];
                         }
                 }
-                MPI_Bcast(&res.time, 1, MPI_FLOAT, 0, astaroth_comm);
-                int x_res = res.tpb.x;
-                int y_res = res.tpb.y;
-                int z_res = res.tpb.z;
-                MPI_Bcast(&x_res, 1, MPI_INT, 0, astaroth_comm);
-                MPI_Bcast(&y_res, 1, MPI_INT, 0, astaroth_comm);
-                MPI_Bcast(&z_res, 1, MPI_INT, 0, astaroth_comm);
         }
-        else
-        {
-                int x_res;
-                int y_res;
-                int z_res;
-                MPI_Bcast(&res.time, 1, MPI_FLOAT, 0, astaroth_comm);
-                MPI_Bcast(&x_res, 1, MPI_INT, 0, astaroth_comm);
-                MPI_Bcast(&y_res, 1, MPI_INT, 0, astaroth_comm);
-                MPI_Bcast(&z_res, 1, MPI_INT, 0, astaroth_comm);
-                res.tpb = dim3{(unsigned int)x_res,(unsigned int)y_res,(unsigned int)z_res};
-        }
+        MPI_Bcast(&best_time, 1, MPI_FLOAT, 0, astaroth_comm);
+        MPI_Bcast(best_config, n_ints, MPI_INT, 0, astaroth_comm);
+        AcAutotuneMeasurement res{};
+        res.time = best_time;
+        res.tpb  = dim3{(unsigned int)best_config[0],(unsigned int)best_config[1],(unsigned int)best_config[2]};
+        res.block_factor = (int3){best_config[3],best_config[4],best_config[5]};
 	return res;
 }
 static void

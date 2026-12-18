@@ -1979,6 +1979,65 @@ gen_array_declarations(const char* datatype_scalar, const ASTNode* root)
                     define_name,
                     define_name, define_name);
                     // clang-format on
+
+                //TP: how many bytes ac_resize_%ss_to_fit would additionally allocate for n_elems.
+                //Used by the autotuner to skip configurations whose scratchpads would not fit into memory
+                func = acc_source_get_function(reduce_helpers, 0,
+                                               "ac_scratchpad_growth_bytes_%s",
+                                               define_name);
+                acc_source_function_set_qualifiers(func, "size_t");
+                acc_source_function_set_params(
+                    func,
+                    "(const size_t n_elems, const AcKernel kernel)");
+                acc_source_function_add_impl(
+                    func,
+                    // clang-format off
+                    "size_t res = 0;\n"
+                    "const size_t size = n_elems*sizeof(%s);\n"
+                    "for(int i = 0; i < NUM_%s_OUTPUTS; ++i)\n"
+                    "{\n"
+                    "	if(!reduced_%ss[kernel][i]) continue;\n"
+                    "	if(d_reduce_scratchpads_size_%s[i] < size) res += size - d_reduce_scratchpads_size_%s[i];\n"
+                    "}\n"
+                    "return res;\n",
+                    datatype_scalar,
+                    uppr_name,
+                    define_name,
+                    define_name, define_name);
+                    // clang-format on
+
+                //TP: shrinks the scratchpads to what the kernels need based on kernel_n_elems (their running reduce offsets).
+                //Used after autotuning since trying out configurations can grow the scratchpads more than needed
+                func = acc_source_get_function(reduce_helpers, 0,
+                                               "ac_shrink_%ss_to_fit",
+                                               define_name);
+                acc_source_function_set_qualifiers(func, "void");
+                acc_source_function_set_params(
+                    func,
+                    "(const int* kernel_n_elems, const size_t* min_bytes, VertexBufferArray vba)");
+                acc_source_function_add_impl(
+                    func,
+                    // clang-format off
+                    "for(int i = 0; i < NUM_%s_OUTPUTS; ++i)\n"
+                    "{\n"
+                    "	size_t needed = min_bytes[i];\n"
+                    "	for(int kernel = 0; kernel < NUM_KERNELS; ++kernel)\n"
+                    "	{\n"
+                    "		if(!reduced_%ss[kernel][i]) continue;\n"
+                    "		const size_t bytes = (size_t)kernel_n_elems[kernel]*sizeof(%s);\n"
+                    "		needed = bytes > needed ? bytes : needed;\n"
+                    "	}\n"
+                    "	if(d_reduce_scratchpads_size_%s[i] <= needed) continue;\n"
+                    "	ac_free_scratchpad_%s(i);\n"
+                    "	ac_allocate_scratchpad_%s(i,needed,vba.scratchpad_states->%ss[i]);\n"
+                    "}\n",
+                    uppr_name,
+                    define_name,
+                    datatype_scalar,
+                    define_name,
+                    define_name,
+                    define_name, define_name);
+                    // clang-format on
         }
 
 	fprintf_filename("dconst_decl.h","static UNUSED DEVICE_INLINE %s DCONST(const %sParam& param){return d_mesh_info.%s_params[(int)param];}\n"
@@ -5227,7 +5286,11 @@ translate_buffer_body(FILE* stream, const ASTNode* node, const bool to_DSL)
       }
       else
       {
-      	fprintf(stream, "%s", node->buffer);
+	//TP: type specifiers of casts are not translated elsewhere, f.ex. Profile<Z>(i) --> Profile (i) since Profile<Z> is not a valid C++ type
+	//(the cast rule in ac.y unsets NODE_TSPEC so check for the CAST token instead)
+	const ASTNode* tspec = node->parent;
+	const bool is_cast_type = tspec && tspec->parent && tspec->parent->token == CAST && tspec->parent->lhs == tspec;
+      	fprintf(stream, "%s", is_cast_type ? type_output(node->buffer) : node->buffer);
       }
     }
   }
@@ -7872,7 +7935,7 @@ gen_user_defines(const ASTNode* root_in, const char* out)
 
   //Done to refresh the autotune file when recompiling DSL code
   fp = fopen(autotune_path,"w");
-  fprintf(fp,"### Implementation,Enum,Dims.x,Dims.y,Dims.z,Tpb.x,Tpb.y,Tpb.z,Time,Kernel,BlockFactor.x,BlockFactor.y,BlockFactor.z,RayTracingFactor.x,RayTracingFactor.y,RayTracingFactor.z,Sparse ###\n");
+  fprintf(fp,"### Implementation,Enum,Dims.x,Dims.y,Dims.z,Tpb.x,Tpb.y,Tpb.z,Time,Kernel,BlockFactor.x,BlockFactor.y,BlockFactor.z,RayTracingFactor.x,RayTracingFactor.y,RayTracingFactor.z,Sparse,BlockFactorsAutotuned ###\n");
   fclose(fp);
 
   fp = fopen("user_constants.h","w");

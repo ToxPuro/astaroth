@@ -190,6 +190,8 @@ typedef struct {
     int reduce_offset;
     ProfileBufferArray profiles;
     int3 block_factor;
+    //TP: the reduction tile of the current launch. Depends on block_factor and is thus set per launch
+    int3 reduction_tile;
 } DeviceVertexBufferArray;
 
 typedef struct {
@@ -219,6 +221,13 @@ typedef struct {
 	  AcMeshOrder mem_order;
 	  AcReal** cub_tmp;
 	  size_t* cub_tmp_size;
+	  //TP: profile reduce scratchpads are allocated lazily so src.data and transposed.data of copies of VertexBufferArray can be stale.
+	  //These point to the storage of the actual pointers. Use acVBAGetProfileReduceBuffer to get a buffer with up-to-date pointers
+	  AcReal** src_handle;
+	  AcReal** transposed_handle;
+	  size_t*  transposed_bytes;
+	  //TP: reduction tile of the last kernel that wrote to the scratchpad. Determines the shape of the scratchpad contents
+	  int3*    written_tile;
 } AcReduceBuffer;
 
 typedef struct {
@@ -243,6 +252,7 @@ typedef struct {
 typedef struct {
         float time;
         dim3 tpb;
+        int3 block_factor;
 } AcAutotuneMeasurement;
 
 static UNUSED int3
@@ -275,6 +285,10 @@ AC_BEGIN_C_DECLARATIONS
   FUNC_DEFINE(AcResult, acKernelFlushFloat,(const cudaStream_t stream, float* arr, const size_t n, const float value));
 
   FUNC_DEFINE(AcResult, acPreprocessScratchPad,(VertexBufferArray, const int variable, const AcType type,const AcReduceOp op));
+  FUNC_DEFINE(AcResult, acVBAAllocateProfileScratchpads,(const VertexBufferArray vba, const AcKernel kernel));
+  FUNC_DEFINE(AcReduceBuffer, acVBAGetProfileReduceBuffer,(const VertexBufferArray vba, const Profile prof));
+  FUNC_DEFINE(size_t, acVBAProfileScratchpadGrowthBytes,(const VertexBufferArray vba, const AcKernel kernel));
+  FUNC_DEFINE(AcResult, acVBAShrinkProfileScratchpads,(const VertexBufferArray vba, const int3* kernel_tiles));
   FUNC_DEFINE(AcResult, acVBAReset,(const cudaStream_t stream, VertexBufferArray* vba));
   FUNC_DEFINE(size_t,acGetRealScratchpadSize,(const size_t i));
 

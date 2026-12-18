@@ -102,3 +102,8 @@ profile_is_reduced(const Profile profile)
 	}
 	return false;
 }
+bool
+kernel_reduces_profile(const AcKernel kernel, const Profile profile)
+{
+	return reduced_profiles[kernel][profile];
+}

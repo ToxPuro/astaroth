@@ -20,5 +20,7 @@ bool
 is_coop_raytracing_kernel(const AcKernel kernel);
 bool
 profile_is_reduced(const Profile profile);
+bool
+kernel_reduces_profile(const AcKernel kernel, const Profile profile);
 
 AC_END_C_DECLARATIONS

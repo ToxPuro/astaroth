@@ -237,6 +237,13 @@ typedef struct {
 
 static std::vector<TBConfig> tbconfigs;
 
+//TP: thread block loop factors are chosen per kernel (not per launch dims) since all launches of a kernel have to write the
+//profile reduce scratchpads with the same layout, which depends on the factor
+static bool autotune_block_factors = false;
+static int3 default_block_factor{1,1,1};
+static int3 kernel_block_factors[NUM_KERNELS+1]{};
+static bool kernel_block_factor_decided[NUM_KERNELS+1]{};
+
 static TBConfig getOptimalTBConfig(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba);
 
 
@@ -250,6 +257,69 @@ ac_resize_scratchpads_to_fit(const size_t n_elems, VertexBufferArray vba, const 
 #if AC_DOUBLE_PRECISION
 	ac_resize_floats_to_fit(n_elems,vba,kernel);
 #endif
+}
+
+//TP: extra device memory the scalar reduction scratchpads would need to fit n_elems for kernel
+static size_t
+ac_scratchpad_growth_bytes(const size_t n_elems, const AcKernel kernel)
+{
+	size_t res = 0;
+	res += ac_scratchpad_growth_bytes_real(n_elems,kernel);
+	res += ac_scratchpad_growth_bytes_int(n_elems,kernel);
+#if AC_DOUBLE_PRECISION
+	res += ac_scratchpad_growth_bytes_float(n_elems,kernel);
+#endif
+	return res;
+}
+
+//TP: shrink the scalar reduction scratchpads to what the reduce offsets registered so far need.
+//Autotuning can grow them more than needed since the number of warps depends on the tpb and block factor
+//TP: scratchpads can also be grown outside of the reduce offsets (f.ex. acKernelReduceScal grows one and passes its pointer to the
+//kernel it launches, which can trigger autotuning), so never shrink below the sizes they had before autotuning
+typedef struct {
+	size_t reals[NUM_REAL_OUTPUTS+1];
+	size_t ints[NUM_INT_OUTPUTS+1];
+#if AC_DOUBLE_PRECISION
+	size_t floats[NUM_FLOAT_OUTPUTS+1];
+#endif
+} AcScratchpadSizes;
+
+static AcScratchpadSizes
+get_scratchpad_sizes()
+{
+	AcScratchpadSizes res{};
+	for (int i = 0; i < NUM_REAL_OUTPUTS; ++i) res.reals[i] = *ac_get_scratchpad_size_real(i);
+	for (int i = 0; i < NUM_INT_OUTPUTS;  ++i) res.ints[i]  = *ac_get_scratchpad_size_int(i);
+#if AC_DOUBLE_PRECISION
+	for (int i = 0; i < NUM_FLOAT_OUTPUTS; ++i) res.floats[i] = *ac_get_scratchpad_size_float(i);
+#endif
+	return res;
+}
+
+static void
+ac_shrink_scratchpads_to_fit(VertexBufferArray vba, const AcScratchpadSizes& min_sizes)
+{
+	ac_shrink_reals_to_fit(kernel_running_reduce_offsets,min_sizes.reals,vba);
+	ac_shrink_ints_to_fit(kernel_running_reduce_offsets,min_sizes.ints,vba);
+#if AC_DOUBLE_PRECISION
+	ac_shrink_floats_to_fit(kernel_running_reduce_offsets,min_sizes.floats,vba);
+#endif
+}
+
+size_t get_free_mem();
+//TP: leave some headroom so that e.g. cub temporary storage still fits after autotuning. Set from AC_autotune_memory_headroom
+static size_t autotune_memory_headroom = 64ul << 20;
+
+//TP: vba.on_device.reduction_tile has to be set to the tile of the configuration
+static bool
+scratchpads_fit_into_memory(const size_t n_elems, const AcKernel kernel, const VertexBufferArray vba)
+{
+	if (AC_CPU_BUILD) return true;
+	const size_t growth = (kernel_calls_reduce[kernel] ? ac_scratchpad_growth_bytes(n_elems,kernel) : 0)
+		            + acVBAProfileScratchpadGrowthBytes(vba,kernel);
+	if (growth == 0) return true;
+	const size_t free_mem = get_free_mem();
+	return free_mem > autotune_memory_headroom && growth <= free_mem - autotune_memory_headroom;
 }
 
 size_t
@@ -462,6 +532,34 @@ file_exists(const char* filename)
   return (stat (filename, &buffer) == 0);
 }
 
+static int3
+get_kernel_block_factor(const AcKernel kernel)
+{
+  //TP: kernels without block loops do not use the factor and use the default reduction tile
+  if (!kernel_has_block_loops(kernel)) return default_block_factor;
+  return kernel_block_factors[kernel];
+}
+
+//TP: has to match the calculation of AC_reduction_tile_dimensions in acHostUpdateParams
+static int3
+get_reduction_tile(const VertexBufferArray& vba, const int3 block_factor)
+{
+  const int3 default_tile = to_int3(vba.computational_dims.reduction_tile);
+  if (block_factor == default_block_factor || AC_CPU_BUILD) return default_tile;
+  const int3 nlocal = to_int3(vba.computational_dims.nn);
+  const int3 safety_factor = {0, max_tpb_for_reduce_kernels.y, max_tpb_for_reduce_kernels.z};
+  int3 tile = ceil_div(nlocal,block_factor) + safety_factor;
+  tile.x = default_tile.x;
+  return tile;
+}
+
+static void
+set_block_factor(VertexBufferArray& vba, const int3 block_factor)
+{
+  vba.on_device.block_factor   = block_factor;
+  vba.on_device.reduction_tile = get_reduction_tile(vba,block_factor);
+}
+
 static void
 acReadOptimTBConfigs(const Volume block_factors_volume)
 {
@@ -476,7 +574,7 @@ acReadOptimTBConfigs(const Volume block_factors_volume)
   for (int i = 0; i < n_entries; ++i)
   {
 	  string_vec entry = entries[i];
-	  if (entry.size == 17)
+	  if (entry.size == 17 || entry.size == 18)
       	  {
       	     int kernel_index  = atoi(entry.data[1]);
       	     int3 read_dims = {atoi(entry.data[2]), atoi(entry.data[3]), atoi(entry.data[4])};
@@ -485,8 +583,17 @@ acReadOptimTBConfigs(const Volume block_factors_volume)
       	     int3 read_block_factors = {atoi(entry.data[10]), atoi(entry.data[11]), atoi(entry.data[12])};
       	     int3 read_raytracing_factors = {atoi(entry.data[13]), atoi(entry.data[14]), atoi(entry.data[15])};
 	     int  was_sparse = atoi(entry.data[16]);
-      	     if (read_block_factors == block_factors && read_raytracing_factors == raytracing_subblock && was_sparse == sparse_autotuning)
+	     //TP: older files do not have the column telling whether the block factors were autotuned
+	     const bool factors_were_autotuned = entry.size == 18 && atoi(entry.data[17]);
+	     const bool factors_match = autotune_block_factors ? factors_were_autotuned
+		                                               : (!factors_were_autotuned && read_block_factors == block_factors);
+      	     if (factors_match && read_raytracing_factors == raytracing_subblock && was_sparse == sparse_autotuning)
       	     {
+		if (autotune_block_factors && !kernel_block_factor_decided[kernel_index])
+		{
+			kernel_block_factors[kernel_index]       = read_block_factors;
+			kernel_block_factor_decided[kernel_index] = true;
+		}
   		TBConfig c  =  (TBConfig){AcKernel(kernel_index),read_dims,(dim3){(uint32_t)tpb.x, (uint32_t)tpb.y, (uint32_t)tpb.z}};
   		tbconfigs.push_back(c);
 	     }
@@ -510,6 +617,15 @@ acRuntimeInit(const AcMeshInfo config)
   z_ray_shared_mem_block_size = config[AC_z_ray_shared_mem_block_size];
   max_tpb_for_reduce_kernels = config[AC_max_tpb_for_reduce_kernels];
   set_tpb = config[AC_set_tpb];
+  autotune_block_factors = config[AC_autotune_thread_block_loop_factors];
+  ERRCHK_ALWAYS(config[AC_autotune_memory_headroom] >= 0);
+  autotune_memory_headroom = (size_t)config[AC_autotune_memory_headroom];
+  default_block_factor   = config[AC_thread_block_loop_factors];
+  for (int kernel = 0; kernel < NUM_KERNELS; ++kernel)
+  {
+	  kernel_block_factors[kernel]        = default_block_factor;
+	  kernel_block_factor_decided[kernel] = false;
+  }
   acAllocateArrays(config);
   acReadOptimTBConfigs(to_volume(config[AC_thread_block_loop_factors]));
   uneven_grid_decomp = config[AC_allow_non_divisible_grid];
@@ -531,6 +647,8 @@ acLaunchKernelBase(const AcKernel kernel, const int3 start, const int3 end, Vert
   {
   	catch_previous_errors_debug(kernel,"launching kernel");
   }
+  //TP: profile reduce scratchpads are allocated lazily on the first launch of a kernel reducing them
+  acVBAAllocateProfileScratchpads(vba,kernel);
   if (is_coop_raytracing_kernel(kernel) && acSupportsCooperativeLaunches())
   {
 	void* args[] = {(void*)&start,(void*)&end,(void*)&vba.on_device};
@@ -582,6 +700,7 @@ acSetReduceOffset(AcKernel kernel, const Volume start_volume,
   const TBConfig tbconf = getOptimalTBConfig(kernel, start, end, vba);
   const dim3 tpb        = tbconf.tpb;
   const int3 dims       = tbconf.dims;
+  set_block_factor(vba,get_kernel_block_factor(kernel));
   const dim3 bpg        = to_dim3(get_bpg(to_volume(dims),kernel,vba.on_device.block_factor, to_volume(tpb)));
   update_reduce_offsets_and_resize(kernel,start,tpb,bpg,vba);
   return AC_SUCCESS;
@@ -598,6 +717,7 @@ acLaunchKernelCommon(AcKernel kernel, const cudaStream_t stream, const int3 star
 	             VertexBufferArray vba, const dim3 tpb)	
 {
   const int3 dims       = get_kernel_dims(kernel,start,end);
+  set_block_factor(vba,get_kernel_block_factor(kernel));
   const dim3 bpg        = to_dim3(get_bpg(to_volume(dims),kernel,vba.on_device.block_factor, to_volume(tpb)));
   if (kernel_calls_reduce[kernel] && reduce_offsets[kernel].find(start) == reduce_offsets[kernel].end())
   {
@@ -1001,15 +1121,33 @@ restore_written_gmem_arrays(std::vector<GmemBackup>& backups)
 	backups.clear();
 }
 
+typedef struct {
+	dim3 tpb;
+	int3 block_factor;
+} AcAutotuneSample;
+
+static bool
+is_autotuning_logged(const AcKernel kernel, const int3 dims)
+{
+  //TP: since autotuning should be quite fast when the dim is not NGHOST only log for actually 3d portions
+  const bool builtin_kernel = strlen(kernel_names[kernel]) > 2 && kernel_names[kernel][0] == 'A' && kernel_names[kernel][1] == 'C';
+  const bool large_launch   = is_large_launch(dims);
+  return is_raytracing_kernel(kernel) || (!builtin_kernel && large_launch);
+}
+
 static AcAutotuneMeasurement
-get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const int num_iters)
+measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const int num_iters, const std::vector<AcAutotuneSample>& samples);
+
+static AcAutotuneMeasurement
+get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const int num_iters, const int3 block_factor)
 {
   if (AC_CPU_BUILD)
   {
 	  return (AcAutotuneMeasurement)
 	  {
 		  (float)1.0,
-	          (dim3){1,1,1}
+	          (dim3){1,1,1},
+		  block_factor
 	  };
   }
   if(set_tpb != (int3){0,0,0})
@@ -1017,11 +1155,11 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 	  return (AcAutotuneMeasurement)
 	  {
 		  (float)1.0,
-	          (dim3){(uint32_t)set_tpb.x,(uint32_t)set_tpb.y,(uint32_t)set_tpb.z}
+	          (dim3){(uint32_t)set_tpb.x,(uint32_t)set_tpb.y,(uint32_t)set_tpb.z},
+		  block_factor
 	  };
   }
   const int3 dims = get_kernel_dims(kernel,start,end);
-  make_vtxbuf_input_params_safe(vba,kernel);
 
 #if 0
   cudaDeviceProp prop;
@@ -1030,13 +1168,6 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
   cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize, size);
   // set-aside 3/4 of L2 cache for persisting accesses or the max allowed
 #endif
-
-  //TP: since autotuning should be quite fast when the dim is not NGHOST only log for actually 3d portions
-  const bool builtin_kernel = strlen(kernel_names[kernel]) > 2 && kernel_names[kernel][0] == 'A' && kernel_names[kernel][1] == 'C';
-  const bool large_launch   = is_large_launch(dims);
-  const bool log = is_raytracing_kernel(kernel) || (!builtin_kernel && large_launch);
-
-  AcAutotuneMeasurement best_measurement = {INFINITY,(dim3){0,0,0}};
 
   // Get device hardware information
   const auto props = get_device_prop();
@@ -1140,6 +1271,19 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 	fflush(stderr);
   	ERRCHK_ALWAYS(samples.size() > 0);
   }
+  std::vector<AcAutotuneSample> tpb_samples{};
+  for (const auto& sample : samples)
+	  tpb_samples.push_back((AcAutotuneSample){(dim3){(unsigned int)sample.x,(unsigned int)sample.y,(unsigned int)sample.z},block_factor});
+  return measure_autotune_samples(kernel,start,end,vba,num_iters,tpb_samples);
+}
+
+static AcAutotuneMeasurement
+measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const int num_iters, const std::vector<AcAutotuneSample>& samples)
+{
+  const int3 dims = get_kernel_dims(kernel,start,end);
+  make_vtxbuf_input_params_safe(vba,kernel);
+  const bool log = is_autotuning_logged(kernel,dims);
+  AcAutotuneMeasurement best_measurement = {INFINITY,(dim3){0,0,0},(int3){0,0,0}};
   size_t counter  = 0;
   size_t start_samples{};
   size_t end_samples{};
@@ -1179,17 +1323,24 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
   }
   acLoadUniform(AC_autotuning_at_work, true);
   auto gmem_backups = backup_written_gmem_arrays(kernel);
+  size_t n_skipped_for_memory = 0;
   for (size_t sample  = start_samples; sample < end_samples; ++sample)
   {
-        auto x = samples[sample].x;
-        auto y = samples[sample].y;
-        auto z = samples[sample].z;
-        const dim3 tpb{(unsigned int)x, (unsigned int)y, (unsigned int)z};
+        const dim3 tpb = samples[sample].tpb;
+	set_block_factor(vba,samples[sample].block_factor);
         const dim3 bpg    = to_dim3(
                                 get_bpg(to_volume(dims),kernel,vba.on_device.block_factor,
                                 to_volume(tpb)
                                 ));
 	const int n_warps = acGetNumOfWarps(bpg,tpb);
+	//TP: skip configurations whose reduction scratchpads would not fit into the free device memory
+	if (!scratchpads_fit_into_memory(n_warps,kernel,vba))
+	{
+		++n_skipped_for_memory;
+        	++counter;
+        	if (log) logAutotuningStatus(counter,n_samples,kernel,best_measurement.time / num_iters);
+		continue;
+	}
 	if (kernel_calls_reduce[kernel])
 		ac_resize_scratchpads_to_fit(n_warps,vba,kernel);
         const size_t smem = get_smem(kernel,to_volume(tpb), STENCIL_ORDER,
@@ -1233,6 +1384,7 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
         if (milliseconds < best_measurement.time) {
           best_measurement.time = milliseconds;
           best_measurement.tpb = tpb;
+          best_measurement.block_factor = samples[sample].block_factor;
         }
 
         // printf("Auto-optimizing... Current tpb: (%d, %d, %d), time %f ms\n",
@@ -1241,17 +1393,80 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
   }
   restore_written_gmem_arrays(gmem_backups);
   acLoadUniform(AC_autotuning_at_work, false);
+  if (n_skipped_for_memory > 0)
+  {
+	fprintf(stderr,"AC WARNING: skipped %zu/%zu autotuning configurations of %s since their reduction scratchpads would not fit into device memory\n",
+			n_skipped_for_memory,n_samples,kernel_names[kernel]);
+	fflush(stderr);
+  }
   best_measurement =  parallel_autotuning ? gather_best_measurement(best_measurement) : best_measurement;
   if (log) printAutotuningStatus(kernel,best_measurement.time/num_iters,100);
   return best_measurement;
+}
+
+static bool
+should_autotune_block_factor(const AcKernel kernel)
+{
+  return autotune_block_factors && !kernel_block_factor_decided[kernel] && kernel_has_block_loops(kernel)
+	 && !is_raytracing_kernel(kernel) && !AC_CPU_BUILD && set_tpb == (int3){0,0,0};
+}
+
+static std::vector<AcAutotuneSample>
+get_block_factor_samples(const int3 dims, const dim3 tpb)
+{
+  //TP: x is kept 1 to ease warp reductions (see acHostUpdateParams)
+  std::vector<AcAutotuneSample> res{};
+  for (int z = 1; z <= max(dims.z,1); z *= 2)
+	  for (int y = 1; y <= max(dims.y,1); y *= 2)
+		  res.push_back((AcAutotuneSample){tpb,(int3){1,y,z}});
+  return res;
+}
+
+//TP: shrink the profile scratchpads to what the kernels autotuned so far need, since trying out small factors could have grown them
+static void
+shrink_profile_scratchpads(const VertexBufferArray vba, const AcKernel current_kernel)
+{
+  int3 kernel_tiles[NUM_KERNELS+1]{};
+  for (int kernel = 0; kernel < NUM_KERNELS; ++kernel)
+  {
+	  bool used = kernel == current_kernel;
+	  for (const auto& c : tbconfigs) used |= (c.kernel == kernel);
+	  kernel_tiles[kernel] = used ? get_reduction_tile(vba,get_kernel_block_factor(AcKernel(kernel))) : (int3){0,0,0};
+  }
+  acVBAShrinkProfileScratchpads(vba,kernel_tiles);
 }
 
 static TBConfig
 autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba)
 {
   const int num_iters = 2;
-  const AcAutotuneMeasurement best_measurement = get_best_autotune_measurement(kernel,start,end,vba,num_iters);
+  const AcScratchpadSizes sizes_before_autotuning = get_scratchpad_sizes();
+  int3 block_factor = get_kernel_block_factor(kernel);
+  AcAutotuneMeasurement best_measurement = get_best_autotune_measurement(kernel,start,end,vba,num_iters,block_factor);
   const int3 dims = get_kernel_dims(kernel,start,end);
+  if (should_autotune_block_factor(kernel))
+  {
+	const bool found_tpb = best_measurement.tpb.x*best_measurement.tpb.y*best_measurement.tpb.z > 0;
+	if (found_tpb)
+	{
+		//TP: search the factors with the tpb found for the default factor and retune the tpb if a better factor is found
+		const AcAutotuneMeasurement best_factor = measure_autotune_samples(kernel,start,end,vba,num_iters,get_block_factor_samples(dims,best_measurement.tpb));
+		if (best_factor.time < best_measurement.time && !(best_factor.block_factor == block_factor))
+		{
+			block_factor = best_factor.block_factor;
+			const AcAutotuneMeasurement retuned = get_best_autotune_measurement(kernel,start,end,vba,num_iters,block_factor);
+			best_measurement = retuned.time <= best_factor.time ? retuned : best_factor;
+		}
+	}
+	kernel_block_factors[kernel]        = block_factor;
+	kernel_block_factor_decided[kernel] = true;
+	if (grid_pid == 0)
+	{
+		fprintf(stderr,"Autotuned thread block loop factors of %s: (%d,%d,%d)\n",kernel_names[kernel],block_factor.x,block_factor.y,block_factor.z);
+		fflush(stderr);
+	}
+  }
+  if (autotune_block_factors) shrink_profile_scratchpads(vba,kernel);
   const TBConfig c = {
       .kernel = kernel,
       .dims   = dims,
@@ -1266,14 +1481,15 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
                 nz, best_measurement.tpb.x, best_measurement.tpb.y, best_measurement.tpb.z,
                 (double)best_measurement.time / num_iters);
 #else
-        fprintf(fp, "%d, %d, %d, %d, %d, %d, %d, %d, %g, %s, %d, %d, %d, %d, %d, %d, %d\n", IMPLEMENTATION, kernel, dims.x,
+        fprintf(fp, "%d, %d, %d, %d, %d, %d, %d, %d, %g, %s, %d, %d, %d, %d, %d, %d, %d, %d\n", IMPLEMENTATION, kernel, dims.x,
                 dims.y, dims.z, best_measurement.tpb.x, best_measurement.tpb.y, best_measurement.tpb.z,
                 (double)best_measurement.time / num_iters, kernel_names[kernel],
-		vba.on_device.block_factor.x,vba.on_device.block_factor.y,vba.on_device.block_factor.z
+		block_factor.x,block_factor.y,block_factor.z
 		,raytracing_subblock.x
 		,raytracing_subblock.y
 		,raytracing_subblock.z
 		,sparse_autotuning
+		,autotune_block_factors
 		);
 #endif
 	fflush(fp);
@@ -1282,9 +1498,12 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
   if (c.tpb.x * c.tpb.y * c.tpb.z <= 0) {
     fprintf(stderr,
             "Fatal error: failed to find valid thread block dimensions for (%d,%d,%d) launch of %s.\n"
+            "If autotuning configurations were skipped because of memory, consider increasing AC_thread_block_loop_factors.y,AC_thread_block_loop_factors.z to reduce the scratchpad memory needed for reductions.\n"
             ,dims.x,dims.y,dims.z,kernel_names[kernel]);
   }
   ERRCHK_ALWAYS(c.tpb.x * c.tpb.y * c.tpb.z > 0);
+  //TP: the reduce offset of this launch is registered after autotuning and grows the scratchpads again if needed
+  ac_shrink_scratchpads_to_fit(vba,sizes_before_autotuning);
   //TP: done to ensure scratchpads are reset after autotuning
   acResetScratchPadStates(vba);
   return c;

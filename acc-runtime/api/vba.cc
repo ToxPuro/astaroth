@@ -105,11 +105,26 @@ acGetProfileReduceScratchPadDims(const int profile, const AcMeshDims dims)
 	return dims.m1;
 }
 
+static size3_t
+get_profile_reduce_scratchpad_dims(const int profile, const VertexBufferArray vba, const int3 tile)
+{
+	AcMeshDims dims = vba.profile_dims[profile];
+	dims.reduction_tile = (Volume){(size_t)tile.x,(size_t)tile.y,(size_t)tile.z};
+	return acGetProfileReduceScratchPadDims(profile,dims);
+}
+
+static int3
+get_default_reduction_tile(const VertexBufferArray vba)
+{
+	const auto tile = vba.computational_dims.reduction_tile;
+	return (int3){(int)tile.x,(int)tile.y,(int)tile.z};
+}
+
 static size_t
-get_profile_reduce_scratchpad_size(const int profile, const VertexBufferArray vba)
+get_profile_reduce_scratchpad_size(const int profile, const VertexBufferArray vba, const int3 tile)
 {
 	if(!profile_is_reduced(Profile(profile))) return 0;
-	const auto dims = acGetProfileReduceScratchPadDims(profile,vba.profile_dims[profile]);
+	const auto dims = get_profile_reduce_scratchpad_dims(profile,vba,tile);
 	return dims.x*dims.y*dims.z*sizeof(AcReal);
 }
 
@@ -136,6 +151,127 @@ check_if_free_memory_for_profile_reductions(const size_t bytes)
 	}
 }
 
+static AcResult ac_flush_scratchpad(VertexBufferArray vba, const int variable, const AcType type, const AcReduceOp op);
+
+static void
+allocate_profile_scratchpad(const VertexBufferArray vba, const Profile prof, const int3 tile)
+{
+	if(!profile_is_reduced(prof)) return;
+	const int i = NUM_REAL_OUTPUTS + prof;
+	const size_t bytes = get_profile_reduce_scratchpad_size(prof,vba,tile);
+	const AcReduceBuffer& buffer = vba.profile_reduce_buffers[prof];
+	if(*ac_get_scratchpad_size_real(i) < bytes)
+	{
+		check_if_free_memory_for_profile_reductions(bytes);
+		//TP: also flushes the new allocation
+		ac_resize_scratchpad_real(i,bytes,vba.scratchpad_states->reals[i]);
+	}
+	//TP: if the tile changes the layout of the scratchpad changes, so entries the new writer does not touch could hold stale data written with the old layout
+	else if(!(*buffer.written_tile == tile))
+	{
+		ac_flush_scratchpad(vba,prof,AC_PROF_TYPE,vba.scratchpad_states->reals[i]);
+	}
+	*buffer.written_tile = tile;
+}
+
+static size_t
+profile_scratchpad_growth_bytes(const VertexBufferArray vba, const Profile prof, const int3 tile)
+{
+	if(!profile_is_reduced(prof)) return 0;
+	const AcReduceBuffer& buffer = vba.profile_reduce_buffers[prof];
+	const size_t bytes = get_profile_reduce_scratchpad_size(prof,vba,tile);
+	const size_t src_bytes = *ac_get_scratchpad_size_real(NUM_REAL_OUTPUTS + prof);
+	//TP: the transposed buffer has the same number of elements as the scratchpad
+	const size_t transposed_bytes = *buffer.transposed_bytes;
+	return (bytes > src_bytes ? bytes - src_bytes : 0) + (bytes > transposed_bytes ? bytes - transposed_bytes : 0);
+}
+
+size_t
+acVBAProfileScratchpadGrowthBytes(const VertexBufferArray vba, const AcKernel kernel)
+{
+	size_t res = 0;
+	for(int prof = 0; prof < NUM_PROFILES; ++prof)
+	{
+		if(kernel_reduces_profile(kernel,Profile(prof))) res += profile_scratchpad_growth_bytes(vba,Profile(prof),vba.on_device.reduction_tile);
+	}
+	return res;
+}
+
+//TP: kernel_tiles[kernel] is the reduction tile of the kernel or zero if the kernel should not be taken into account
+AcResult
+acVBAShrinkProfileScratchpads(const VertexBufferArray vba, const int3* kernel_tiles)
+{
+	for(int prof = 0; prof < NUM_PROFILES; ++prof)
+	{
+		if(!profile_is_reduced(Profile(prof))) continue;
+		size_t needed_bytes = 0;
+		int3 needed_tile{};
+		for(int kernel = 0; kernel < NUM_KERNELS; ++kernel)
+		{
+			if(!kernel_reduces_profile(AcKernel(kernel),Profile(prof)) || kernel_tiles[kernel].x == 0) continue;
+			const size_t bytes = get_profile_reduce_scratchpad_size(prof,vba,kernel_tiles[kernel]);
+			if(bytes > needed_bytes)
+			{
+				needed_bytes = bytes;
+				needed_tile  = kernel_tiles[kernel];
+			}
+		}
+		const int i = NUM_REAL_OUTPUTS + prof;
+		const AcReduceBuffer& buffer = vba.profile_reduce_buffers[prof];
+		if(*ac_get_scratchpad_size_real(i) > needed_bytes)
+		{
+			ac_free_scratchpad_real(i);
+			ac_allocate_scratchpad_real(i,needed_bytes,vba.scratchpad_states->reals[i]);
+			if(needed_bytes > 0) *buffer.written_tile = needed_tile;
+		}
+		//TP: the transposed buffer is reallocated lazily at the time of the reduction
+		if(*buffer.transposed_bytes > needed_bytes)
+		{
+			ERRCHK_CUDA_ALWAYS(acFree(*buffer.transposed_handle));
+			*buffer.transposed_handle = NULL;
+			*buffer.transposed_bytes  = 0;
+		}
+	}
+	return AC_SUCCESS;
+}
+
+AcResult
+acVBAAllocateProfileScratchpads(const VertexBufferArray vba, const AcKernel kernel)
+{
+	for(int prof = 0; prof < NUM_PROFILES; ++prof)
+	{
+		if(kernel_reduces_profile(kernel,Profile(prof))) allocate_profile_scratchpad(vba,Profile(prof),vba.on_device.reduction_tile);
+	}
+	return AC_SUCCESS;
+}
+
+AcReduceBuffer
+acVBAGetProfileReduceBuffer(const VertexBufferArray vba, const Profile prof)
+{
+	AcReduceBuffer res = vba.profile_reduce_buffers[prof];
+	if(!profile_is_reduced(prof)) return res;
+	//TP: the contents are laid out according to the tile of the last writer
+	const int3 tile = *res.written_tile;
+	allocate_profile_scratchpad(vba,prof,tile);
+	const size3_t dims = get_profile_reduce_scratchpad_dims(prof,vba,tile);
+	res.src.shape = (AcShape){dims.x,dims.y,dims.z,1};
+	res.src.count = dims.x*dims.y*dims.z;
+	res.transposed.shape = acGetTransposeBufferShape(res.mem_order,acGetVolumeFromShape(res.src.shape));
+	res.transposed.count = acShapeSize(res.transposed.shape);
+	const size_t transposed_bytes = res.transposed.count*sizeof(AcReal);
+	if(*res.transposed_bytes < transposed_bytes)
+	{
+		check_if_free_memory_for_profile_reductions(transposed_bytes);
+		if(*res.transposed_handle) ERRCHK_CUDA_ALWAYS(acFree(*res.transposed_handle));
+		*res.transposed_handle = NULL;
+		ERRCHK_CUDA_ALWAYS(acMalloc((void**)res.transposed_handle,transposed_bytes));
+		*res.transposed_bytes = transposed_bytes;
+	}
+	res.src.data        = *res.src_handle;
+	res.transposed.data = *res.transposed_handle;
+	return res;
+}
+
 void
 init_scratchpads(VertexBufferArray* vba)
 {
@@ -145,10 +281,8 @@ init_scratchpads(VertexBufferArray* vba)
     {
 	//TP: this is dangerous since it is not always true for DSL reductions but for now keep it
     	for(int i = 0; i < NUM_REAL_SCRATCHPADS; ++i) {
-	    const size_t bytes =  
-		    		  (i >= NUM_REAL_OUTPUTS) ? get_profile_reduce_scratchpad_size(i-NUM_REAL_OUTPUTS,*vba) :
-				  0;
-	    check_if_free_memory_for_profile_reductions(bytes);
+	    //TP: all scratchpads, including the ones for profile reductions, are allocated lazily when a kernel needing them is launched
+	    const size_t bytes = 0;
 	    AcReal** tmp = ac_allocate_scratchpad_real(i,bytes,vba->scratchpad_states->reals[i]);
 	    if(i < NUM_REAL_OUTPUTS)
 	    {
@@ -172,19 +306,15 @@ init_scratchpads(VertexBufferArray* vba)
 			    true,
 			    (AcShape) { dims.x,dims.y,dims.z,1}
 		    };
-	    	    check_if_free_memory_for_profile_reductions(dims.x*dims.y*dims.z*sizeof(AcReal));
-		    if(profile_is_reduced(prof))
-		    {
-		    	vba->profile_reduce_buffers[prof].transposed = acBufferCreateTransposed(
-		    			vba->profile_reduce_buffers[prof].src,
-		    			acGetMeshOrderForProfile(prof_types[prof])
-		    			  );
-		    }
-		    else
-		    {
-		    	const AcShape shape = acGetTransposeBufferShape(acGetMeshOrderForProfile(prof_types[prof]),acGetVolumeFromShape(vba->profile_reduce_buffers[prof].src.shape));
-		    	vba->profile_reduce_buffers[prof].transposed = (AcBuffer){NULL,acShapeSize(shape),true,shape};
-		    }
+		    vba->profile_reduce_buffers[prof].src_handle = tmp;
+		    const AcShape shape = acGetTransposeBufferShape(acGetMeshOrderForProfile(prof_types[prof]),acGetVolumeFromShape(vba->profile_reduce_buffers[prof].src.shape));
+		    vba->profile_reduce_buffers[prof].transposed = (AcBuffer){NULL,acShapeSize(shape),true,shape};
+		    vba->profile_reduce_buffers[prof].transposed_handle = (AcReal**)malloc(sizeof(AcReal*));
+		    *(vba->profile_reduce_buffers[prof].transposed_handle) = NULL;
+		    vba->profile_reduce_buffers[prof].transposed_bytes = (size_t*)malloc(sizeof(size_t));
+		    *(vba->profile_reduce_buffers[prof].transposed_bytes) = 0;
+		    vba->profile_reduce_buffers[prof].written_tile = (int3*)malloc(sizeof(int3));
+		    *(vba->profile_reduce_buffers[prof].written_tile) = get_default_reduction_tile(*vba);
 		    vba->profile_reduce_buffers[prof].mem_order = acGetMeshOrderForProfile(prof_types[prof]);
 
 	    	    vba->profile_reduce_buffers[prof].cub_tmp = (AcReal**)malloc(sizeof(AcReal*));
@@ -271,6 +401,7 @@ acVBACreate(const AcMeshInfo config)
   vba.on_device.block_factor = config[AC_thread_block_loop_factors];
 
   vba.computational_dims = acGetMeshDims(config);
+  vba.on_device.reduction_tile = get_default_reduction_tile(vba);
 
   size_t real_in_bytes  = 0;
   size_t real_out_bytes = 0;
@@ -448,8 +579,16 @@ destroy_profiles(VertexBufferArray* vba)
     for(int i = 0; i < NUM_PROFILES; ++i)
     {
         //TP: will break if allocated with compressed memory but too lazy to fix now: :(
-        acDeviceFree((void**)&(vba->profile_reduce_buffers[i].transposed),0);
+        if(*vba->profile_reduce_buffers[i].transposed_handle) ERRCHK_CUDA_ALWAYS(acFree(*vba->profile_reduce_buffers[i].transposed_handle));
+        free(vba->profile_reduce_buffers[i].transposed_handle);
+        vba->profile_reduce_buffers[i].transposed_handle = NULL;
+        free(vba->profile_reduce_buffers[i].transposed_bytes);
+        vba->profile_reduce_buffers[i].transposed_bytes = NULL;
+        free(vba->profile_reduce_buffers[i].written_tile);
+        vba->profile_reduce_buffers[i].written_tile = NULL;
+        vba->profile_reduce_buffers[i].transposed.data = NULL;
         ac_free_scratchpad_real(i+NUM_REAL_OUTPUTS);
+        vba->profile_reduce_buffers[i].src.data = NULL;
 
         ERRCHK_CUDA_ALWAYS(acFree(*vba->profile_reduce_buffers[i].cub_tmp));
 	free(vba->profile_reduce_buffers[i].cub_tmp);
@@ -602,8 +741,10 @@ ac_flush_scratchpad(VertexBufferArray vba, const int variable, const AcType type
 	else if(type == AC_PROF_TYPE)
 	{
 		if constexpr(NUM_PROFILES == 0) return AC_FAILURE;
-		AcReal* dst = vba.profile_reduce_buffers[variable].src.data;
-		acKernelFlush(0,dst,counts,get_reduce_state_flush_var_real(op));
+		//TP: flush the whole allocation since the layout depends on the tile of the writer
+		AcReal* dst = *vba.profile_reduce_buffers[variable].src_handle;
+		const size_t allocated_counts = *ac_get_scratchpad_size_real(NUM_REAL_OUTPUTS+variable)/sizeof(AcReal);
+		if(allocated_counts > 0) acKernelFlush(0,dst,allocated_counts,get_reduce_state_flush_var_real(op));
 	}
 #if AC_DOUBLE_PRECISION
 	else if(type == AC_FLOAT_TYPE)

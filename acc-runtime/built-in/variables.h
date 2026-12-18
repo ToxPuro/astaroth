@@ -293,6 +293,17 @@ run_const bool  AC_lagrangian_grid = AC_LAGRANGIAN_GRID;
  */
 int3 AC_thread_block_loop_factors = (int3){1,1,1};
 /**
+ * If true the autotuner picks AC_thread_block_loop_factors separately for each Kernel with block loops.
+ * AC_thread_block_loop_factors is then used as the starting point of the search.
+ * Only configurations whose reduction scratchpads fit into the free device memory are considered.
+ */
+bool AC_autotune_thread_block_loop_factors = true;
+/**
+ * Device memory in bytes the autotuner leaves free when deciding whether the reduction scratchpads of a configuration fit into memory.
+ * Leaves room for e.g. temporary storage of the reductions allocated after autotuning. Default is 64 MiB.
+ */
+long long AC_autotune_memory_headroom = 67108864;
+/**
  * Variable limiting threads per block for reduction-only kernels. Knowing this beforehand allows to safe some memory allocated for safety.
  */
 int3 AC_max_tpb_for_reduce_kernels = (int3){-1,8,8};
