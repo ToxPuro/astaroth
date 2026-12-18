@@ -2467,7 +2467,6 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
 		    if(Region::tag_to_facet_class(tag) > max_comp_facet_class) continue;
             	    auto task = std::make_shared<ComputeTask>(op, i, tag, start, dims, grid.device, swap_offset,fields_already_depend_on_boundaries,max_comp_facet_class);
             	    graph->all_tasks.push_back(task);
-		    //TP: the fields written in place are swapped temporarily for the autotuning inside compute_task_poststep
 		    compute_task_poststep(op,task,fields_already_depend_on_boundaries);
             	}
 	    }

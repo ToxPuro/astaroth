@@ -798,17 +798,28 @@ acRuntimeInit(const AcMeshInfo config)
 #if AC_CONTIGUOUS_KERNELS
 #include "kernel_input_param_str.h"
 
-// Which fields a kernel accesses through vba.in / vba.out.
+// Which fields a kernel accesses through vba.in / vba.out, as lists of the field indices so that the check done at
+// each launch (get_contiguous_field_pointers) only visits the accessed fields.
 // Conservative: if not known exactly all fields are marked as accessed.
 typedef struct {
-  bool in[NUM_VTXBUF_HANDLES+1];
-  bool out[NUM_VTXBUF_HANDLES+1];
+  int in[NUM_VTXBUF_HANDLES+1];
+  int n_in;
+  int out[NUM_VTXBUF_HANDLES+1];
+  int n_out;
 } AcKernelFieldAccesses;
+
+static void
+add_field_access(AcKernelFieldAccesses& accesses, const int field, const bool in, const bool out)
+{
+  if (in)  accesses.in[accesses.n_in++]   = field;
+  if (out) accesses.out[accesses.n_out++] = field;
+}
 
 static std::vector<AcKernelFieldAccesses>
 compute_kernel_field_accesses()
 {
   std::vector<AcKernelFieldAccesses> accesses(NUM_KERNELS+1);
+  for (auto& a : accesses) a.n_in = a.n_out = 0;
   for (int k = 0; k < NUM_KERNELS; ++k)
   {
     const AcKernel kernel = (AcKernel)k;
@@ -825,26 +836,29 @@ compute_kernel_field_accesses()
     if (kernel == AC_PACK_FULL || kernel == AC_UNPACK_FULL)
     {
       for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
-      {
-        accesses[k].in[f]  = vtxbuf_is_communicated[f];
-        accesses[k].out[f] = false;
-      }
+        add_field_access(accesses[k], f, vtxbuf_is_communicated[f], false);
       continue;
     }
     for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
     {
       if (all_fields)
       {
-        accesses[k].in[f]  = true;
-        accesses[k].out[f] = true;
+        add_field_access(accesses[k], f, true, true);
         continue;
       }
       bool read = false;
       for (int s = 0; s < NUM_STENCILS; ++s) read |= stencils_accessed[k][f][s] != 0;
-      const bool previous = previous_accessed[k][f] != 0; // reads vba.out
-      const bool written  = write_called[k][f] != 0;      // writes vba.out (or vba.in when writing to the input)
-      accesses[k].in[f]  = read || previous || written;
-      accesses[k].out[f] = previous || written;
+      //TP: the same bit as AC_WRITE_TO_INPUT in stencil_accesses.cpp: set if the kernel writes the field in place
+      //    (array syntax, AC_INTERNAL_write_vtxbuf in stencilgen.c), i.e. through vba.in
+      constexpr int write_to_input_bit = (1 << 2);
+      const bool previous       = previous_accessed[k][f] != 0;               // reads vba.out
+      const bool written        = write_called[k][f] != 0;                    // write() writes vba.out
+      const bool written_in     = (write_called[k][f] & write_to_input_bit) != 0;
+      //TP: only the fields actually accessed through vba.in decide the input base, so a field written only to the output
+      //    does not have to be in the same half of the buffers as the fields read (they can have been swapped a different
+      //    number of times, e.g. SHOCK written by three shock kernels per substep). If the field is written in place, the write()s
+      //    can not be told apart from the in-place ones, so it is then on both sides.
+      add_field_access(accesses[k], f, read || written_in, previous || written);
     }
   }
   return accesses;
@@ -864,8 +878,8 @@ get_kernel_field_accesses()
 // auxiliary ones (coeff from contiguous_field_layout.h, see gen_contiguous_field_layout in codegen.c).
 // This holds for fields of any precision. Fields that are not accessed are not checked (gaps are allowed).
 static bool
-get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], const bool accessed[], AcContiguousFieldPointers* res,
-                              const char* side, std::string* reason)
+get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], const int accessed[], const int n_accessed,
+                              AcContiguousFieldPointers* res, const char* side, std::string* reason)
 {
   const AcMeshDims& dims = vba.computational_dims;
   const long long default_count = (long long)dims.m1.x*(long long)dims.m1.y*(long long)dims.m1.z;
@@ -876,9 +890,9 @@ get_contiguous_field_pointers(const VertexBufferArray& vba, void* const ptrs[], 
     if (reason) *reason = std::string(side) + " field " + field_names[f] + " " + why;
     return false;
   };
-  for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
+  for (int i = 0; i < n_accessed; ++i)
   {
-    if (!accessed[f]) continue;
+    const int f = accessed[i];
     if (ptrs[f] == NULL) return fail(f, "is NULL");
     if (vba.counts[f] != (size_t)default_count) return fail(f, "does not have the default dimensions (AC_mlocal)");
     const intptr_t offset = (intptr_t)(ac_contiguous_coeff[f]*default_count);
@@ -919,11 +933,9 @@ get_packing_field_accesses(const AcKernel kernel, const acKernelInputParams& par
     case AC_SHEAR_UNPACK_PARTIAL: mask = &params.AC_SHEAR_UNPACK_PARTIAL.ac_fields; break;
     default: return false;
   }
+  accesses->n_in = accesses->n_out = 0;
   for (int f = 0; f < NUM_VTXBUF_HANDLES; ++f)
-  {
-    accesses->in[f]  = ((unsigned long long)mask->words[f / 64] >> (f % 64)) & 1ULL;
-    accesses->out[f] = false;
-  }
+    add_field_access(*accesses, f, ((unsigned long long)mask->words[f / 64] >> (f % 64)) & 1ULL, false);
   return true;
 }
 
@@ -935,8 +947,8 @@ get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVe
       get_packing_field_accesses(kernel, vba.on_device.kernel_input_params, &packing_accesses)
       ? packing_accesses
       : get_kernel_field_accesses()[kernel];
-  if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  &dst->in,  "input",  reason)) return false;
-  if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, &dst->out, "output", reason)) return false;
+  if (!get_contiguous_field_pointers(vba, vba.on_device.in,  accesses.in,  accesses.n_in,  &dst->in,  "input",  reason)) return false;
+  if (!get_contiguous_field_pointers(vba, vba.on_device.out, accesses.out, accesses.n_out, &dst->out, "output", reason)) return false;
   memcpy(dst->complex_in, vba.on_device.complex_in, sizeof(dst->complex_in));
   dst->kernel_input_params = vba.on_device.kernel_input_params;
   dst->reduce_offset       = vba.on_device.reduce_offset;
