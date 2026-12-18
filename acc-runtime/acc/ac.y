@@ -192,6 +192,20 @@ static void replace_const_ints(ASTNode* node, const string_vec values, const str
 static ASTNode* create_type_declaration(const char* tqual, const char* tspec);
 static ASTNode* create_type_qualifiers(const char* tqual);
 static ASTNode* create_type_qualifier(const char* tqual);
+//TP: basic statement -> { statement }, with the same nodes the grammar makes for a compound statement
+static ASTNode*
+wrap_in_compound_statement(ASTNode* basic)
+{
+	ASTNode* non_selection = astnode_create(NODE_UNKNOWN, basic, NULL);
+	non_selection->token = BASIC_STATEMENT;
+	ASTNode* statement = astnode_create(NODE_UNKNOWN, non_selection, NULL);
+	statement->token = STATEMENT;
+	ASTNode* statement_list = astnode_create(NODE_STATEMENT_LIST_HEAD, statement, NULL);
+	ASTNode* compound_statement = astnode_create(NODE_BEGIN_SCOPE, statement_list, NULL);
+	astnode_set_prefix("{", compound_statement);
+	astnode_set_postfix("}", compound_statement);
+	return compound_statement;
+}
 
 bool is_directory(const char *path) {
     if(!path) return false;
@@ -2421,8 +2435,18 @@ else_statement: else compound_statement { $$ = astnode_create(NODE_UNKNOWN, $1, 
 
 iteration_statement: while_statement compound_statement { $$ = astnode_create(NODE_UNKNOWN, $1, $2); }
                    | for_statement compound_statement   { $$ = astnode_create(NODE_UNKNOWN, $1, $2); }
-                   | for_statement variable_definition  { $$ = astnode_create(NODE_UNKNOWN, $1, $2); }
-                   | for_statement function_call        { $$ = astnode_create(NODE_UNKNOWN, $1, $2); astnode_set_postfix(";",$$); }
+                   //TP: a body without braces is put into a compound statement like for if statements: the passes that add statements
+                   //    (e.g. the hoisting and inlining of calls) assume each statement is in a statement list of its own scope
+                   | for_statement variable_definition  {
+							ASTNode* basic = astnode_create(NODE_UNKNOWN, $2, NULL);
+							$$ = astnode_create(NODE_UNKNOWN, $1, wrap_in_compound_statement(basic));
+						}
+                   | for_statement function_call        {
+							ASTNode* basic = astnode_create(NODE_UNKNOWN, $2, NULL);
+							astnode_set_postfix(";", basic);
+							basic->token = NON_RETURNING_FUNC_CALL;
+							$$ = astnode_create(NODE_UNKNOWN, $1, wrap_in_compound_statement(basic));
+						}
                    ;
 
 while_statement: while expression { $$ = astnode_create(NODE_UNKNOWN, $1, $2); astnode_set_infix("(", $$); astnode_set_postfix(")", $$); }
