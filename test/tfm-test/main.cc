@@ -97,7 +97,7 @@ main(void)
     }
     const Volume nn = acGetLocalNN(acDeviceGetLocalConfig(acGridGetDevice()));
     AcReal full_size    = (AcReal)nn.x*nn.y*nn.z*sizeof(AcReal);
-    const size_t prof   = PROF_SCRATCHPAD_INDEX(PROFILE_Umean_x);
+    const size_t prof   = PROF_SCRATCHPAD_INDEX(PROFILE_ucrossb11mean_x);
     AcReal reduced_size = (AcReal)acGetRealScratchpadSize(prof);
     printf("Saving a factor of %14e memory for profile scratchpads\n",
        full_size/reduced_size);
