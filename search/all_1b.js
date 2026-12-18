@@ -29,7 +29,7 @@ var searchData=
   ['reduce_5fsum_26',['REDUCE_SUM',['../vecs_8h.html#a1c3bc08749070d6f6b4702e44752d11fa5e32ce8a9bed04ef62416aad49c6adf0',1,'vecs.h']]],
   ['reduced_5fprofiles_27',['reduced_profiles',['../structKernelAnalysisInfo.html#a506429602ce3dcb008bec29f1b49c7c7',1,'KernelAnalysisInfo']]],
   ['reduceop_28',['ReduceOp',['../vecs_8h.html#a1c3bc08749070d6f6b4702e44752d11f',1,'vecs.h']]],
-  ['reduction_5ftile_29',['reduction_tile',['../structAcMeshDims.html#ac2971e168d2915237538889362192992',1,'AcMeshDims']]],
+  ['reduction_5ftile_29',['reduction_tile',['../structDeviceVertexBufferArray.html#a1f3a31439d3e16ee3d10d3e75d47353d',1,'DeviceVertexBufferArray::reduction_tile'],['../structAcMeshDims.html#ac2971e168d2915237538889362192992',1,'AcMeshDims::reduction_tile']]],
   ['reductions_20and_20boundary_20conditions_30',['Integration, Reductions and Boundary Conditions',['../md_doc_2Astaroth__API__specification__and__user__manual_2API__specification__and__user__manual.html#autotoc_md78',1,'']]],
   ['rel_5ferror_31',['rel_error',['../structError.html#a743fa35ffda80523130f9e86dc5dd12e',1,'Error']]],
   ['requests_32',['Pull requests',['../md_CONTRIBUTING.html#autotoc_md23',1,'']]],

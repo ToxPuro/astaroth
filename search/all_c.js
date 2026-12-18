@@ -6,7 +6,7 @@ var searchData=
   ['base_5ffunc_5fname_3',['BASE_FUNC_NAME',['../func__define_8h.html#a03a1141e8160c486095f0c82640fa777',1,'func_define.h']]],
   ['basic_20permissions_4',['2. Basic Permissions.',['../md_LICENCE.html#autotoc_md29',1,'']]],
   ['basic_20workflow_5',['Basic workflow',['../md_CONTRIBUTING.html#autotoc_md15',1,'']]],
-  ['block_5ffactor_6',['block_factor',['../structDeviceVertexBufferArray.html#aa0702727fc7535b3fe221bf2ca5d3e53',1,'DeviceVertexBufferArray']]],
+  ['block_5ffactor_6',['block_factor',['../structDeviceVertexBufferArray.html#aa0702727fc7535b3fe221bf2ca5d3e53',1,'DeviceVertexBufferArray::block_factor'],['../structAcAutotuneMeasurement.html#aff96d7229bacd333e2d038ed8f69e45f',1,'AcAutotuneMeasurement::block_factor']]],
   ['blocks_7',['blocks',['../structast__arena.html#acea8d7f84d2184dcbbea51b9faa55e26',1,'ast_arena']]],
   ['bound_8',['bound',['../structte__expr.html#a4f1d4ecec4c2f1d55347f268e2721c23',1,'te_expr']]],
   ['boundary_9',['boundary',['../structAcTaskDefinition.html#a19d5495e434f886458fe17a8afb8bd3c',1,'AcTaskDefinition']]],

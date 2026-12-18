@@ -15,7 +15,7 @@ var searchData=
   ['reduce_5fop_12',['reduce_op',['../structAcReduction.html#a29a3bf94741cd64340c6384374bd236c',1,'AcReduction']]],
   ['reduce_5foutputs_13',['reduce_outputs',['../structKernelAnalysisInfo.html#aa33f8fd8992c0464e8b4ad12a9efbe05',1,'KernelAnalysisInfo']]],
   ['reduced_5fprofiles_14',['reduced_profiles',['../structKernelAnalysisInfo.html#a506429602ce3dcb008bec29f1b49c7c7',1,'KernelAnalysisInfo']]],
-  ['reduction_5ftile_15',['reduction_tile',['../structAcMeshDims.html#ac2971e168d2915237538889362192992',1,'AcMeshDims']]],
+  ['reduction_5ftile_15',['reduction_tile',['../structDeviceVertexBufferArray.html#a1f3a31439d3e16ee3d10d3e75d47353d',1,'DeviceVertexBufferArray::reduction_tile'],['../structAcMeshDims.html#ac2971e168d2915237538889362192992',1,'AcMeshDims::reduction_tile']]],
   ['rel_5ferror_16',['rel_error',['../structError.html#a743fa35ffda80523130f9e86dc5dd12e',1,'Error']]],
   ['rhs_17',['rhs',['../structASTNode.html#a212d962e36a532b6c7d52f254a83ba21',1,'ASTNode']]],
   ['run_5fconsts_18',['run_consts',['../structAcMeshInfo.html#a8411944366b0d3be19f2b469e4fb95c9',1,'AcMeshInfo']]],

@@ -6,5 +6,6 @@ var structDeviceVertexBufferArray =
     [ "kernel_input_params", "structDeviceVertexBufferArray.html#ab437e01366748a0e8df8dd9340756c5b", null ],
     [ "out", "structDeviceVertexBufferArray.html#a797298e5c73345daab59055139e95286", null ],
     [ "profiles", "structDeviceVertexBufferArray.html#ab80259610f6b73def3555b565f28c5bd", null ],
-    [ "reduce_offset", "structDeviceVertexBufferArray.html#a3ee06ccf6e4a50b859b2919cab6f3e71", null ]
+    [ "reduce_offset", "structDeviceVertexBufferArray.html#a3ee06ccf6e4a50b859b2919cab6f3e71", null ],
+    [ "reduction_tile", "structDeviceVertexBufferArray.html#a1f3a31439d3e16ee3d10d3e75d47353d", null ]
 ];

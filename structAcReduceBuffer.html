@@ -147,7 +147,11 @@ Data Fields</h2></td></tr>
 <tr class="memitem:aecb927b0a24d609b682e67e94cefa888" id="r_aecb927b0a24d609b682e67e94cefa888"><td class="memItemLeft" align="right" valign="top">size_t *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aecb927b0a24d609b682e67e94cefa888">cub_tmp_size</a></td></tr>
 <tr class="memitem:a8a10ca099bd09f31e28137de38454650" id="r_a8a10ca099bd09f31e28137de38454650"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#ab7f22e223840964be4be3d48a9546fe1">AcMeshOrder</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a8a10ca099bd09f31e28137de38454650">mem_order</a></td></tr>
 <tr class="memitem:a9f8eb812bca05b78fb8ee54a1734b0fa" id="r_a9f8eb812bca05b78fb8ee54a1734b0fa"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structAcBuffer.html">AcBuffer</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a9f8eb812bca05b78fb8ee54a1734b0fa">src</a></td></tr>
+<tr class="memitem:a3e1bd50f752fbdf429904e6ebdbc6c5f" id="r_a3e1bd50f752fbdf429904e6ebdbc6c5f"><td class="memItemLeft" align="right" valign="top"><a class="el" href="acreal_8h.html#a682ddafb17af19aa8f6e413da6625de0">AcReal</a> **&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a3e1bd50f752fbdf429904e6ebdbc6c5f">src_handle</a></td></tr>
 <tr class="memitem:ad1e82adc51e7ca1eb0dca35a3b58d0ee" id="r_ad1e82adc51e7ca1eb0dca35a3b58d0ee"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structAcBuffer.html">AcBuffer</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ad1e82adc51e7ca1eb0dca35a3b58d0ee">transposed</a></td></tr>
+<tr class="memitem:a5a178fa96df1ea3bea003d56d3c78f65" id="r_a5a178fa96df1ea3bea003d56d3c78f65"><td class="memItemLeft" align="right" valign="top">size_t *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a5a178fa96df1ea3bea003d56d3c78f65">transposed_bytes</a></td></tr>
+<tr class="memitem:a9dbfe2fd398f2dc9eba15378c94dd12a" id="r_a9dbfe2fd398f2dc9eba15378c94dd12a"><td class="memItemLeft" align="right" valign="top"><a class="el" href="acreal_8h.html#a682ddafb17af19aa8f6e413da6625de0">AcReal</a> **&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a9dbfe2fd398f2dc9eba15378c94dd12a">transposed_handle</a></td></tr>
+<tr class="memitem:a3f7a3c0d138fc332d9387c445d361347" id="r_a3f7a3c0d138fc332d9387c445d361347"><td class="memItemLeft" align="right" valign="top">int3 *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a3f7a3c0d138fc332d9387c445d361347">written_tile</a></td></tr>
 </table>
 <a name="doc-variable-members" id="doc-variable-members"></a><h2 id="header-doc-variable-members" class="groupheader">Field Documentation</h2>
 <a id="abc58b9c57a916b5a957f52f42f51f4d4" name="abc58b9c57a916b5a957f52f42f51f4d4"></a>
@@ -206,6 +210,20 @@ Data Fields</h2></td></tr>
 
 </div>
 </div>
+<a id="a3e1bd50f752fbdf429904e6ebdbc6c5f" name="a3e1bd50f752fbdf429904e6ebdbc6c5f"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a3e1bd50f752fbdf429904e6ebdbc6c5f">&#9670;&#160;</a></span>src_handle</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="acreal_8h.html#a682ddafb17af19aa8f6e413da6625de0">AcReal</a>** AcReduceBuffer::src_handle</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
 <a id="ad1e82adc51e7ca1eb0dca35a3b58d0ee" name="ad1e82adc51e7ca1eb0dca35a3b58d0ee"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ad1e82adc51e7ca1eb0dca35a3b58d0ee">&#9670;&#160;</a></span>transposed</h2>
 
@@ -214,6 +232,48 @@ Data Fields</h2></td></tr>
       <table class="memname">
         <tr>
           <td class="memname"><a class="el" href="structAcBuffer.html">AcBuffer</a> AcReduceBuffer::transposed</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="a5a178fa96df1ea3bea003d56d3c78f65" name="a5a178fa96df1ea3bea003d56d3c78f65"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5a178fa96df1ea3bea003d56d3c78f65">&#9670;&#160;</a></span>transposed_bytes</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t* AcReduceBuffer::transposed_bytes</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="a9dbfe2fd398f2dc9eba15378c94dd12a" name="a9dbfe2fd398f2dc9eba15378c94dd12a"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a9dbfe2fd398f2dc9eba15378c94dd12a">&#9670;&#160;</a></span>transposed_handle</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="acreal_8h.html#a682ddafb17af19aa8f6e413da6625de0">AcReal</a>** AcReduceBuffer::transposed_handle</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="a3f7a3c0d138fc332d9387c445d361347" name="a3f7a3c0d138fc332d9387c445d361347"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a3f7a3c0d138fc332d9387c445d361347">&#9670;&#160;</a></span>written_tile</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">int3* AcReduceBuffer::written_tile</td>
         </tr>
       </table>
 </div><div class="memdoc">

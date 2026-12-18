@@ -7,11 +7,12 @@ var searchData=
   ['kernel_5fhas_5fstencil_5fops_4',['kernel_has_stencil_ops',['../astaroth__analysis__helpers_8h.html#aba907ac0a4743952f69ce54128f60a9e',1,'astaroth_analysis_helpers.h']]],
   ['kernel_5fonly_5fwrites_5fprofile_5',['kernel_only_writes_profile',['../astaroth__analysis__helpers_8h.html#ab7f3a1f2bea92553be0dd0d3baeb0b67',1,'astaroth_analysis_helpers.h']]],
   ['kernel_5freduces_5fonly_5fprofiles_6',['kernel_reduces_only_profiles',['../astaroth__analysis__helpers_8h.html#a98d5d44831d40d610734b1649ed9b2d7',1,'astaroth_analysis_helpers.h']]],
-  ['kernel_5freduces_5fscalar_7',['kernel_reduces_scalar',['../astaroth__analysis__helpers_8h.html#abdd1b6e8e75793d6bcab2a14219e3567',1,'astaroth_analysis_helpers.h']]],
-  ['kernel_5freduces_5fsomething_8',['kernel_reduces_something',['../astaroth__analysis__helpers_8h.html#aba808ec1a58783d9a66f20ebc313d467',1,'astaroth_analysis_helpers.h']]],
-  ['kernel_5fupdates_5fvtxbuf_9',['kernel_updates_vtxbuf',['../astaroth__analysis__helpers_8h.html#aed51d0726e8386c28ea988d72312ba32',1,'astaroth_analysis_helpers.h']]],
-  ['kernel_5fuses_5frays_10',['kernel_uses_rays',['../astaroth__analysis__helpers_8h.html#ad35ee347f13da1aeea101d127f5d9587',1,'astaroth_analysis_helpers.h']]],
-  ['kernel_5fwrites_5fprofile_11',['kernel_writes_profile',['../astaroth__analysis__helpers_8h.html#a712ca0386dbc91c31d6f4c85093408d7',1,'astaroth_analysis_helpers.h']]],
-  ['kernel_5fwrites_5fto_5finput_12',['kernel_writes_to_input',['../astaroth__analysis__helpers_8h.html#a1a320de81203598bb1a4ca59b527a387',1,'astaroth_analysis_helpers.h']]],
-  ['kernel_5fwrites_5fto_5foutput_13',['kernel_writes_to_output',['../astaroth__analysis__helpers_8h.html#a07d8462e72b661b295e29492d788beb3',1,'astaroth_analysis_helpers.h']]]
+  ['kernel_5freduces_5fprofile_7',['kernel_reduces_profile',['../static__analysis_8h.html#a3331e8aa114f5f1d2f2ab0f8885ca6bf',1,'static_analysis.h']]],
+  ['kernel_5freduces_5fscalar_8',['kernel_reduces_scalar',['../astaroth__analysis__helpers_8h.html#abdd1b6e8e75793d6bcab2a14219e3567',1,'astaroth_analysis_helpers.h']]],
+  ['kernel_5freduces_5fsomething_9',['kernel_reduces_something',['../astaroth__analysis__helpers_8h.html#aba808ec1a58783d9a66f20ebc313d467',1,'astaroth_analysis_helpers.h']]],
+  ['kernel_5fupdates_5fvtxbuf_10',['kernel_updates_vtxbuf',['../astaroth__analysis__helpers_8h.html#aed51d0726e8386c28ea988d72312ba32',1,'astaroth_analysis_helpers.h']]],
+  ['kernel_5fuses_5frays_11',['kernel_uses_rays',['../astaroth__analysis__helpers_8h.html#ad35ee347f13da1aeea101d127f5d9587',1,'astaroth_analysis_helpers.h']]],
+  ['kernel_5fwrites_5fprofile_12',['kernel_writes_profile',['../astaroth__analysis__helpers_8h.html#a712ca0386dbc91c31d6f4c85093408d7',1,'astaroth_analysis_helpers.h']]],
+  ['kernel_5fwrites_5fto_5finput_13',['kernel_writes_to_input',['../astaroth__analysis__helpers_8h.html#a1a320de81203598bb1a4ca59b527a387',1,'astaroth_analysis_helpers.h']]],
+  ['kernel_5fwrites_5fto_5foutput_14',['kernel_writes_to_output',['../astaroth__analysis__helpers_8h.html#a07d8462e72b661b295e29492d788beb3',1,'astaroth_analysis_helpers.h']]]
 ];

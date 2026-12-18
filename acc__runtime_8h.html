@@ -237,9 +237,13 @@ Functions</h2></td></tr>
 <tr class="memitem:a628a73947f2f3cb37a68a762bde2a1f6" id="r_a628a73947f2f3cb37a68a762bde2a1f6"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a628a73947f2f3cb37a68a762bde2a1f6">acSetReduceOffset</a> (AcKernel func, const Volume start, const Volume end, <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a>)</td></tr>
 <tr class="memitem:adb3af412efe8efd0f278d00c430be7ef" id="r_adb3af412efe8efd0f278d00c430be7ef"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#adb3af412efe8efd0f278d00c430be7ef">acStoreStencil</a> (const Stencil stencil, const <a class="el" href="hip_8h.html#a9d6f45a66fe65d53dc925d8d89b88d38">cudaStream_t</a> <a class="el" href="astaroth__device_8h.html#abc2c7b08e62a1c0a64824760ed771e7b">stream</a>, <a class="el" href="acreal_8h.html#a682ddafb17af19aa8f6e413da6625de0">AcReal</a> data[STENCIL_DEPTH][STENCIL_HEIGHT][STENCIL_WIDTH])</td></tr>
 <tr class="memitem:a0690dc3ac5482a7d00816a4d028c558d" id="r_a0690dc3ac5482a7d00816a4d028c558d"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a0690dc3ac5482a7d00816a4d028c558d">acUpdateArrays</a> (const <a class="el" href="structAcMeshInfo.html">AcMeshInfo</a> <a class="el" href="astaroth__utils_8h.html#a67414ecb24200d9f1a60f2923f1cfa7b">config</a>)</td></tr>
+<tr class="memitem:aadffbe9553fc1b26b327245aafd36ebc" id="r_aadffbe9553fc1b26b327245aafd36ebc"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aadffbe9553fc1b26b327245aafd36ebc">acVBAAllocateProfileScratchpads</a> (const <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a> vba, const AcKernel kernel)</td></tr>
 <tr class="memitem:ab6a419ec7d62681031188172dbb854eb" id="r_ab6a419ec7d62681031188172dbb854eb"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structVertexBufferArray.html">VertexBufferArray</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#ab6a419ec7d62681031188172dbb854eb">acVBACreate</a> (const <a class="el" href="structAcMeshInfo.html">AcMeshInfo</a> <a class="el" href="astaroth__utils_8h.html#a67414ecb24200d9f1a60f2923f1cfa7b">config</a>)</td></tr>
 <tr class="memitem:a439802289df68e7567b716e216925938" id="r_a439802289df68e7567b716e216925938"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a439802289df68e7567b716e216925938">acVBADestroy</a> (<a class="el" href="structVertexBufferArray.html">VertexBufferArray</a> *vba, const <a class="el" href="structAcMeshInfo.html">AcMeshInfo</a> <a class="el" href="astaroth__utils_8h.html#a67414ecb24200d9f1a60f2923f1cfa7b">config</a>)</td></tr>
+<tr class="memitem:a6f6c59bfe99c373a85e68bf4ec6d8e7c" id="r_a6f6c59bfe99c373a85e68bf4ec6d8e7c"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structAcReduceBuffer.html">AcReduceBuffer</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a6f6c59bfe99c373a85e68bf4ec6d8e7c">acVBAGetProfileReduceBuffer</a> (const <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a> vba, const Profile prof)</td></tr>
+<tr class="memitem:a687975242c9caf2e4708371f9c6c5e83" id="r_a687975242c9caf2e4708371f9c6c5e83"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a687975242c9caf2e4708371f9c6c5e83">acVBAProfileScratchpadGrowthBytes</a> (const <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a> vba, const AcKernel kernel)</td></tr>
 <tr class="memitem:a3de99637474474de3bc4a043090a63a1" id="r_a3de99637474474de3bc4a043090a63a1"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#a3de99637474474de3bc4a043090a63a1">acVBAReset</a> (const <a class="el" href="hip_8h.html#a9d6f45a66fe65d53dc925d8d89b88d38">cudaStream_t</a> <a class="el" href="astaroth__device_8h.html#abc2c7b08e62a1c0a64824760ed771e7b">stream</a>, <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a> *vba)</td></tr>
+<tr class="memitem:aa82a63b38bec055a07999913e5c532fa" id="r_aa82a63b38bec055a07999913e5c532fa"><td class="memItemLeft" align="right" valign="top"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="#aa82a63b38bec055a07999913e5c532fa">acVBAShrinkProfileScratchpads</a> (const <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a> vba, const int3 *kernel_tiles)</td></tr>
 </table>
 <a name="doc-define-members" id="doc-define-members"></a><h2 id="header-doc-define-members" class="groupheader">Macro Definition Documentation</h2>
 <a id="a50320f580cc090b7957072655702cebb" name="a50320f580cc090b7957072655702cebb"></a>
@@ -1134,6 +1138,27 @@ Functions</h2></td></tr>
 
 </div>
 </div>
+<a id="aadffbe9553fc1b26b327245aafd36ebc" name="aadffbe9553fc1b26b327245aafd36ebc"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aadffbe9553fc1b26b327245aafd36ebc">&#9670;&#160;</a></span>acVBAAllocateProfileScratchpads()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a> acVBAAllocateProfileScratchpads </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a></td>          <td class="paramname"><span class="paramname"><em>vba</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const AcKernel</td>          <td class="paramname"><span class="paramname"><em>kernel</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
 <a id="ab6a419ec7d62681031188172dbb854eb" name="ab6a419ec7d62681031188172dbb854eb"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ab6a419ec7d62681031188172dbb854eb">&#9670;&#160;</a></span>acVBACreate()</h2>
 
@@ -1172,6 +1197,48 @@ Functions</h2></td></tr>
 
 </div>
 </div>
+<a id="a6f6c59bfe99c373a85e68bf4ec6d8e7c" name="a6f6c59bfe99c373a85e68bf4ec6d8e7c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a6f6c59bfe99c373a85e68bf4ec6d8e7c">&#9670;&#160;</a></span>acVBAGetProfileReduceBuffer()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="structAcReduceBuffer.html">AcReduceBuffer</a> acVBAGetProfileReduceBuffer </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a></td>          <td class="paramname"><span class="paramname"><em>vba</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Profile</td>          <td class="paramname"><span class="paramname"><em>prof</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="a687975242c9caf2e4708371f9c6c5e83" name="a687975242c9caf2e4708371f9c6c5e83"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a687975242c9caf2e4708371f9c6c5e83">&#9670;&#160;</a></span>acVBAProfileScratchpadGrowthBytes()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t acVBAProfileScratchpadGrowthBytes </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a></td>          <td class="paramname"><span class="paramname"><em>vba</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const AcKernel</td>          <td class="paramname"><span class="paramname"><em>kernel</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
 <a id="a3de99637474474de3bc4a043090a63a1" name="a3de99637474474de3bc4a043090a63a1"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a3de99637474474de3bc4a043090a63a1">&#9670;&#160;</a></span>acVBAReset()</h2>
 
@@ -1187,6 +1254,27 @@ Functions</h2></td></tr>
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype"><a class="el" href="structVertexBufferArray.html">VertexBufferArray</a> *</td>          <td class="paramname"><span class="paramname"><em>vba</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="aa82a63b38bec055a07999913e5c532fa" name="aa82a63b38bec055a07999913e5c532fa"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aa82a63b38bec055a07999913e5c532fa">&#9670;&#160;</a></span>acVBAShrinkProfileScratchpads()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="host__datatypes_8h.html#a601254ccb5bcc54c209aeea4ac24e43d">AcResult</a> acVBAShrinkProfileScratchpads </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="structVertexBufferArray.html">VertexBufferArray</a></td>          <td class="paramname"><span class="paramname"><em>vba</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const int3 *</td>          <td class="paramname"><span class="paramname"><em>kernel_tiles</em></span>&#160;)</td>
         </tr>
       </table>
 </div><div class="memdoc">

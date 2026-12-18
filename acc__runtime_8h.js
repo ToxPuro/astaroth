@@ -56,7 +56,11 @@ var acc__runtime_8h =
     [ "acSetReduceOffset", "acc__runtime_8h.html#a628a73947f2f3cb37a68a762bde2a1f6", null ],
     [ "acStoreStencil", "acc__runtime_8h.html#adb3af412efe8efd0f278d00c430be7ef", null ],
     [ "acUpdateArrays", "acc__runtime_8h.html#a0690dc3ac5482a7d00816a4d028c558d", null ],
+    [ "acVBAAllocateProfileScratchpads", "acc__runtime_8h.html#aadffbe9553fc1b26b327245aafd36ebc", null ],
     [ "acVBACreate", "acc__runtime_8h.html#ab6a419ec7d62681031188172dbb854eb", null ],
     [ "acVBADestroy", "acc__runtime_8h.html#a439802289df68e7567b716e216925938", null ],
-    [ "acVBAReset", "acc__runtime_8h.html#a3de99637474474de3bc4a043090a63a1", null ]
+    [ "acVBAGetProfileReduceBuffer", "acc__runtime_8h.html#a6f6c59bfe99c373a85e68bf4ec6d8e7c", null ],
+    [ "acVBAProfileScratchpadGrowthBytes", "acc__runtime_8h.html#a687975242c9caf2e4708371f9c6c5e83", null ],
+    [ "acVBAReset", "acc__runtime_8h.html#a3de99637474474de3bc4a043090a63a1", null ],
+    [ "acVBAShrinkProfileScratchpads", "acc__runtime_8h.html#aa82a63b38bec055a07999913e5c532fa", null ]
 ];
