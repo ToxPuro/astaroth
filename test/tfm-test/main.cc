@@ -81,7 +81,7 @@ main(void)
     acHostMeshCreate(info, &model);
     acHostMeshRandomize(&model);
     acHostMeshRandomize(&model);
-    acDeviceLoadMesh(acGridGetDevice(), STREAM_DEFAULT, model);
+    acGridLoadMesh(STREAM_DEFAULT, model);
     acDeviceSynchronizeStream(acGridGetDevice(), STREAM_DEFAULT);
 
     const auto graph = acGetOptimizedDSLTaskGraph(AC_tfm_update);
