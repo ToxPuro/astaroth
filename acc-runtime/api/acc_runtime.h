@@ -233,6 +233,8 @@ typedef struct {
     int reduce_offset;
     ProfileBufferArray profiles;
     int3 block_factor;
+    //TP: the reduction tile of the current launch, see DeviceVertexBufferArray
+    int3 reduction_tile;
 } DeviceVertexBufferArrayContiguous;
 
 typedef struct {

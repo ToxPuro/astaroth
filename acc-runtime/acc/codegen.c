@@ -9281,10 +9281,21 @@ gen_kernels(const ASTNode* node, char** dfunctions,
   	traverse(node, NODE_DCONST | NODE_VARIABLE | NODE_FUNCTION | NODE_STENCIL | NODE_NO_OUT, NULL);
 	int curr_kernel = 0;
 	if(!gen_mem_accesses) gen_kernel_stencils_in_parallel(count_kernel_functions(node));
+	//TP: the selection of the emitted dfuncs assumes the calling info reflects the tree after inlining (inlined functions are not emitted).
+	//    It is redone in generate_minimized_code only if that runs, and never in the analysis pass: otherwise e.g. the functions returning arrays,
+	//    which are always inlined since they can not be lambdas, are emitted and fail to compile (auto res; without an initializer).
+	//    Only redone for the emission: the static information (e.g. func_calls_write) stays the one it was
+	const funcs_calling_info saved_calling_info = calling_info;
+	gen_calling_info(node);
 	gen_kernels_dfunc_info dfunc_info = get_gen_kernels_dfunc_info();
 	preloaded_replacement_root = node;
 	gen_kernels_recursive(node,dfunctions,gen_mem_accesses,&curr_kernel,&dfunc_info);
 	free_gen_kernels_dfunc_info(&dfunc_info);
+	for(int i = 0; i < MAX_FUNCS; ++i) free_int_vec(&calling_info.called_funcs[i]);
+	free(calling_info.called_funcs);
+	free(calling_info.topological_index);
+	free_str_vec(&calling_info.names);
+	calling_info = saved_calling_info;
 	free(mem_accesses_sdefinitions);
 	mem_accesses_sdefinitions = NULL;
   	symboltable_reset();
@@ -11457,9 +11468,19 @@ static node_vec* inline_new_subtrees = NULL;
 //    the stencil accesses and executed conditionals are recorded when the analysis kernels are run, and the inlined copies
 //    keep the node ids of the definitions, so the result is the same, but the analysis kernels are much smaller and faster to compile
 static bool      inline_only_required = false;
+//TP: the loops of the array assignments and binary ops (transform_array_assignments) are only text in the prefix and postfix of the assignment,
+//    so the statements made by the hoisting and inlining of a call in them would end up outside of the loop, where the loop index is not declared
+static bool
+in_textual_array_loop(const ASTNode* node)
+{
+	for(const ASTNode* n = node; n && !(n->type & (NODE_STATEMENT_LIST_HEAD | NODE_FUNCTION)); n = n->parent)
+		if(n->prefix && strstr(n->prefix,"AC_INTERNAL_ARRAY_LOOP_INDEX")) return true;
+	return false;
+}
 static bool
 inline_call_wanted(ASTNode* call)
 {
+	if(in_textual_array_loop(call)) return false;
 	if(!inline_only_required) return true;
 	//TP: functions returning arrays can not be called as lambdas. If the type is not known inline to be safe
 	const char* type = get_expr_type(call);

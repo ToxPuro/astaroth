@@ -954,6 +954,7 @@ get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVe
   dst->reduce_offset       = vba.on_device.reduce_offset;
   dst->profiles            = vba.on_device.profiles;
   dst->block_factor        = vba.on_device.block_factor;
+  dst->reduction_tile      = vba.on_device.reduction_tile;
   return true;
 }
 #endif
@@ -1516,7 +1517,8 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 	  {
 		  (float)1.0,
 	          (dim3){1,1,1},
-		  block_factor
+		  block_factor,
+		  0 //TP: the default kernel, launch bound variants are only picked by autotuning
 	  };
   }
   if(set_tpb != (int3){0,0,0})
@@ -1525,7 +1527,8 @@ get_best_autotune_measurement(const AcKernel kernel, const int3 start, const int
 	  {
 		  (float)1.0,
 	          (dim3){(uint32_t)set_tpb.x,(uint32_t)set_tpb.y,(uint32_t)set_tpb.z},
-		  block_factor
+		  block_factor,
+		  0 //TP: the default kernel, launch bound variants are only picked by autotuning
 	  };
   }
   const int3 dims = get_kernel_dims(kernel,start,end);
