@@ -2296,7 +2296,23 @@ compute_task_poststep(const AcTaskDefinition op, const std::shared_ptr<ComputeTa
         op.load_kernel_params_func->loader({acDeviceGetKernelInputParams(grid.device),grid.device, 0, {}, {}, op.kernel_enum});
 
 	const int3 old_tpb = acGetOptimTPB(op.kernel_enum,task->output_region.position,task->output_region.position+task->output_region.dims);
+	//TP: acDeviceSetReduceOffset autotunes the kernel if it is not yet tuned, i.e. launches it many times.
+	//    A kernel writing to its input buffers (in-place writes) would then apply its update repeatedly to the actual data,
+	//    so the buffers of those fields are swapped for the autotuning: the launches read and write the output buffers instead.
+	//    They have to be swapped back before AC_BUILTIN_RESET below, which zeroes the output buffers,
+	//    since otherwise it would zero the actual data of those fields (and the fields would not be laid out contiguously).
+	const auto swap_in_place_written_fields = [&]()
+	{
+            for (size_t buf = 0; buf < op.num_fields_out; buf++) {
+	        if(kernel_writes_to_input(op.fields_out[buf],op.analysis_info))
+	        {
+                	acDeviceSwapBuffer(grid.device, op.fields_out[buf]);
+	        }
+            }
+	};
+	swap_in_place_written_fields();
         acDeviceSetReduceOffset(grid.device, op.kernel_enum, task->output_region.position, task->output_region.position + task->output_region.dims);
+	swap_in_place_written_fields();
         fields_already_depend_on_boundaries = get_fields_kernel_depends_on_boundaries(acGridGetLocalMeshInfo(), fields_already_depend_on_boundaries,op.analysis_info);
     	//make sure after autotuning that out is 0
 	if(old_tpb == (int3){-1,-1,-1})
@@ -2451,20 +2467,8 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
 		    if(Region::tag_to_facet_class(tag) > max_comp_facet_class) continue;
             	    auto task = std::make_shared<ComputeTask>(op, i, tag, start, dims, grid.device, swap_offset,fields_already_depend_on_boundaries,max_comp_facet_class);
             	    graph->all_tasks.push_back(task);
-		    //TP: if we are writing to input try to be nice and swap buffers temporarily to try to write out output buffers instead
-            	    for (size_t buf = 0; buf < op.num_fields_out; buf++) {
-	    	        if(kernel_writes_to_input(op.fields_out[buf],op.analysis_info))
-	    	        {
-                		acDeviceSwapBuffer(grid.device, op.fields_out[buf]);
-	    	        }
-            	    }
+		    //TP: the fields written in place are swapped temporarily for the autotuning inside compute_task_poststep
 		    compute_task_poststep(op,task,fields_already_depend_on_boundaries);
-            	    for (size_t buf = 0; buf < op.num_fields_out; buf++) {
-	    	        if(kernel_writes_to_input(op.fields_out[buf],op.analysis_info))
-	    	        {
-                		acDeviceSwapBuffer(grid.device, op.fields_out[buf]);
-	    	        }
-            	    }
             	}
 	    }
             acVerboseLogFromRootProc(ac_pid(), "Compute tasks created\n");
