@@ -469,16 +469,17 @@ acSegmentedReduceBatched(const cudaStream_t, const AcReal*, const size_t,
                          const size_t*, const size_t*, AcReal*,
                          AcReal**, size_t*, size_t*)
 {
-	printf("acSegmentedReduceBatched not supported yet for CPU-only BUILD!\n");
+	printf("acSegmentedReduceBatched not supported for CPU-only BUILD: the CPU scratchpads hold reduced profiles (see ReduceTask::batched_reduce)!\n");
 	exit(EXIT_FAILURE);
 	return AC_FAILURE;
 }
+//TP: the batched profile reductions are the only ones, so this is needed also on CPUs (where the "device" memory is host memory)
 AcResult
-acScatterProfiles(const cudaStream_t, const AcReal*, const AcProfileScatter*, const size_t, const size_t)
+acScatterProfiles(const cudaStream_t, const AcReal* src, const AcProfileScatter* desc, const size_t num_desc, const size_t)
 {
-	printf("acScatterProfiles not supported yet for CPU-only BUILD!\n");
-	exit(EXIT_FAILURE);
-	return AC_FAILURE;
+	for(size_t d = 0; d < num_desc; ++d)
+		for(size_t i = 0; i < desc[d].count; ++i) desc[d].dst[i] = src[desc[d].src_offset + i];
+	return AC_SUCCESS;
 }
 #else
 AcResult

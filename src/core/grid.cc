@@ -2324,6 +2324,30 @@ compute_task_poststep(const AcTaskDefinition op, const std::shared_ptr<ComputeTa
 		}
 	}
 }
+//TP: whether a compute op reads one of the profiles reduced by ops[i] across the halos (with a stencil reaching outside the point)
+//    before the profile is defined again. The task graph is executed repeatedly so the ops are visited cyclically, ending with ops[i] itself.
+//    Only then it pays off to reduce the halos of the profile separately from the interior (see TASKTYPE_REDUCE below)
+static bool
+reduced_profiles_are_read_across_halos(const std::vector<AcTaskDefinition>& ops, const size_t i)
+{
+    const AcMeshInfo config = acGridGetLocalMeshInfo();
+    const size_t n = ops.size();
+    for(size_t p = 0; p < ops[i].num_profiles_reduce_out; ++p)
+    {
+	const Profile prof = ops[i].profiles_reduce_out[p];
+	for(size_t step = 1; step <= n; ++step)
+	{
+		const auto& op = ops[(i+step) % n];
+		if(op.task_type != TASKTYPE_COMPUTE) continue;
+		for(int stencil = 0; stencil < NUM_STENCILS; ++stencil)
+			if(op.analysis_info.stencils_accessed[NUM_ALL_FIELDS+prof][stencil] && stencil_accesses_boundaries(config,Stencil(stencil)) != BOUNDARY_NONE)
+				return true;
+		if(op.analysis_info.written_profiles[prof] || op.analysis_info.reduced_profiles[prof]) break;
+	}
+    }
+    return false;
+}
+
 std::vector<size_t>
 task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition>& ops, const bool globally_imposed_bcs)
 {
@@ -2726,11 +2750,20 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
 
 	  const Volume reduce_start = start - op.halo_sizes;
 	  const Volume reduce_dims  = dims  + 2*op.halo_sizes;
-	  if(kernel_reduces_only_profiles(PROFILE_X,op.analysis_info))
+	  //TP: the halos of one-dimensional profiles are reduced in tasks of their own so that the interior can be reduced and communicated
+	  //    without waiting for the halos. Only useful if some kernel reads the profiles across the halos, otherwise one task reduces all of them
+	  //    (and its profiles can be written directly by MPI_Iallreduce, see ReduceTask::contiguous_destination)
+	  const bool split_halos = reduced_profiles_are_read_across_halos(ops,i);
+	  if(!split_halos)
+	  {
+	  	auto task = std::make_shared<ReduceTask>(op, i, 0, reduce_start,reduce_dims, grid.device, swap_offset, split_halos);
+	  	graph->all_tasks.push_back(task);
+	  }
+	  else if(kernel_reduces_only_profiles(PROFILE_X,op.analysis_info))
 	  {
 		for(int id = -1; id <= 1; ++id)
 		{
-	  		auto task   = std::make_shared<ReduceTask>(op, i, Region::id_to_tag({id,0,0}), reduce_start,reduce_dims, grid.device, swap_offset);
+	  		auto task   = std::make_shared<ReduceTask>(op, i, Region::id_to_tag({id,0,0}), reduce_start,reduce_dims, grid.device, swap_offset, split_halos);
 	  		graph->all_tasks.push_back(task);
 		}
 	  }
@@ -2738,7 +2771,7 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
 	  {
 		for(int id = -1; id <= 1; ++id)
 		{
-	  		auto task   = std::make_shared<ReduceTask>(op, i, Region::id_to_tag({0,id,0}), reduce_start,reduce_dims, grid.device, swap_offset);
+	  		auto task   = std::make_shared<ReduceTask>(op, i, Region::id_to_tag({0,id,0}), reduce_start,reduce_dims, grid.device, swap_offset, split_halos);
 	  		graph->all_tasks.push_back(task);
 		}
 	  }
@@ -2746,13 +2779,13 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
 	  {
 		for(int id = -1; id <= 1; ++id)
 		{
-	  		auto task   = std::make_shared<ReduceTask>(op, i, Region::id_to_tag({0,0,id}), reduce_start,reduce_dims, grid.device, swap_offset);
+	  		auto task   = std::make_shared<ReduceTask>(op, i, Region::id_to_tag({0,0,id}), reduce_start,reduce_dims, grid.device, swap_offset, split_halos);
 	  		graph->all_tasks.push_back(task);
 		}
 	  }
 	  else
 	  {
-	  	auto task = std::make_shared<ReduceTask>(op, i, 0, reduce_start,reduce_dims, grid.device, swap_offset);
+	  	auto task = std::make_shared<ReduceTask>(op, i, 0, reduce_start,reduce_dims, grid.device, swap_offset, split_halos);
 	  	graph->all_tasks.push_back(task);
 	  }
 	  break;

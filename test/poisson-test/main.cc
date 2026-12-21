@@ -266,7 +266,7 @@ main(void)
       fprintf(stderr,"Calculating integrals took: %.14e\n",end_time-start_time);
     }
     //IK: optional correctness dump of all real outputs (POISSON_DUMP=<file>), to compare
-    //    AC_batched_profile_reductions = true against false
+    //    against a reference run
     if(const char* dump = getenv("POISSON_DUMP"))
     {
       acGridSynchronizeStream(STREAM_ALL);

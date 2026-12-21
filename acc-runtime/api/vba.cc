@@ -17,6 +17,7 @@
 #include "math_utils_base.h"
 #include "static_analysis.h"
 
+#include <algorithm>
 // clang-format off
 #include "user_defines.h"
 #include "reduce_helpers_decls.h"
@@ -38,11 +39,23 @@ ProfileBufferArray
 acPBACreate(const AcMeshDims* dims)
 {
   ProfileBufferArray pba{};
-  for (int i = 0; i < NUM_PROFILES; ++i) {
-    const size_t bytes = prof_size(Profile(i),dims[i].m1);
-    acDeviceMalloc((void**)&pba.in[i],  bytes);
-    acDeviceMalloc((void**)&pba.out[i], bytes);
-    //pba.out[i] = pba.in[i];
+  //TP: the same order as the profiles of a batched reduce task (see ReduceTask::batched_setup)
+  int order[NUM_PROFILES+1]{};
+  for (int i = 0; i < NUM_PROFILES; ++i) order[i] = i;
+  std::stable_sort(order,order+NUM_PROFILES,[](const int a, const int b){ return prof_types[a] < prof_types[b]; });
+  size_t total = 0;
+  for (int i = 0; i < NUM_PROFILES; ++i) total += prof_size(Profile(i),dims[i].m1);
+  if (total > 0) {
+    acDeviceMalloc((void**)&pba.in_pool,  total);
+    acDeviceMalloc((void**)&pba.out_pool, total);
+  }
+  size_t offset = 0;
+  for (int k = 0; k < NUM_PROFILES; ++k) {
+    const int i = order[k];
+    const size_t count = prof_count(Profile(i),dims[i].m1);
+    pba.in[i]  = count > 0 ? pba.in_pool  + offset : NULL;
+    pba.out[i] = count > 0 ? pba.out_pool + offset : NULL;
+    offset += count;
   }
 
   acPBAReset(0, &pba, dims);
@@ -663,13 +676,16 @@ destroy_scratchpads(VertexBufferArray* vba)
 void
 acPBADestroy(ProfileBufferArray* pba, const AcMeshDims* dims)
 {
+  size_t total = 0;
   for (int i = 0; i < NUM_PROFILES; ++i) {
-    const size_t bytes = prof_size(Profile(i),dims[i].m1);
-    acDeviceFree(&pba->in[i],  bytes);
-    acDeviceFree(&pba->out[i], bytes);
+    total += prof_size(Profile(i),dims[i].m1);
     pba->in[i]  = NULL;
     pba->out[i] = NULL;
   }
+  if (pba->in_pool)  acDeviceFree(&pba->in_pool,  total);
+  if (pba->out_pool) acDeviceFree(&pba->out_pool, total);
+  pba->in_pool  = NULL;
+  pba->out_pool = NULL;
 }
 
 void

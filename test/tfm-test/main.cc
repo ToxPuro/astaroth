@@ -57,6 +57,15 @@ main(void)
     acPushToConfig(info,AC_MPI_comm_strategy,AC_MPI_COMM_STRATEGY_DUP_WORLD);
     acPushToConfig(info,AC_proc_mapping_strategy,AC_PROC_MAPPING_STRATEGY_MORTON);
     acPushToConfig(info,AC_decompose_strategy,AC_DECOMPOSE_STRATEGY_MORTON);
+    const int3 decomp = acDecompose(nprocs,info);
+    const int3 pid_3d = acGetPid3D(pid,decomp,info);
+
+    acSetLocalMeshDims(
+		    info[AC_ngrid].x/decomp.x,
+		    info[AC_ngrid].y/decomp.y,
+		    info[AC_ngrid].z/decomp.z,
+		    &info);
+    acHostUpdateParams(&info);
     info.comm->handle = MPI_COMM_WORLD;
 
     const int max_devices = 8;
@@ -81,13 +90,13 @@ main(void)
     acHostMeshCreate(info, &model);
     acHostMeshRandomize(&model);
     acHostMeshRandomize(&model);
-    acGridLoadMesh(STREAM_DEFAULT, model);
+    acDeviceLoadMesh(acGridGetDevice(), STREAM_DEFAULT, model);
     acDeviceSynchronizeStream(acGridGetDevice(), STREAM_DEFAULT);
 
     const auto graph = acGetOptimizedDSLTaskGraph(AC_tfm_update);
     acGridExecuteTaskGraph(graph,1);
     //IK: optional correctness dump: all profiles of this rank after the first step, to compare
-    //    AC_batched_profile_reductions = true against false (TFM_DUMP=<prefix>)
+    //    against a reference run (TFM_DUMP=<prefix>)
     if(const char* dump = getenv("TFM_DUMP"))
     {
       acGridSynchronizeStream(STREAM_ALL);

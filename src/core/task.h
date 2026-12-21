@@ -437,7 +437,6 @@ typedef class ReduceTask : public Task {
   private:
     bool on_halos();
     int get_id();
-    AcReal* profile_comm_buffers[NUM_PROFILES+1]{};
     AcReal local_res_real[NUM_OUTPUTS]{};
     int    local_res_int[NUM_OUTPUTS]{};
 #if AC_DOUBLE_PRECISION
@@ -450,8 +449,7 @@ typedef class ReduceTask : public Task {
     bool reduces_profiles{};
     bool cuda_aware_mpi_for_profiles{};
 
-    //IK: batched profile reductions (AC_batched_profile_reductions)
-    bool batched{};
+    //IK: batched profile reductions: one segmented reduce, one MPI_Iallreduce per profile type
     struct BatchedProfile {
 	Profile prof;
 	Volume start, end;                       // bounds before transpose
@@ -464,6 +462,7 @@ typedef class ReduceTask : public Task {
 	MPI_Comm comm;
 	size_t out_offset;
 	size_t count;
+	AcReal* dst;   // the destination of the whole group if contiguous (see contiguous_destination), else NULL
     };
     std::vector<BatchedProfile> batch_profiles{};
     std::vector<BatchedGroup>   batch_groups{};
@@ -486,6 +485,7 @@ typedef class ReduceTask : public Task {
     void batched_update_layout();
     void batched_setup();
     void batched_reduce();
+    AcReal* contiguous_destination(const BatchedGroup& group);
     void batched_communicate();
     void batched_load();
 
@@ -504,7 +504,7 @@ typedef class ReduceTask : public Task {
 #endif
   public:
     ReduceTask(AcTaskDefinition op, int order_, int region_tag, const Volume start, const Volume nn, Device device_,
-                std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_);
+                std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_, const bool split_halos);
     ~ReduceTask();
     // Owns MPI communicators: copying would lead to double frees
     ReduceTask(const ReduceTask&)            = delete;
@@ -515,7 +515,6 @@ typedef class ReduceTask : public Task {
     void advance(const TraceFile* trace_file);
     bool test();
     void transfer_to_host();
-    void transfer_to_device();
 } ReduceTask;
 
 

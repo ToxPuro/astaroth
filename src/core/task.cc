@@ -2786,7 +2786,7 @@ free_dup_sub_comms(AcSubCommunicators& sub_comms)
 }
 
 ReduceTask::ReduceTask(AcTaskDefinition op, int order_, int region_tag, const Volume start, const Volume nn, Device device_,
-                         std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_)
+                         std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_, const bool split_halos)
     : Task(order_,
            {Region(RegionFamily::Compute_input, region_tag,  BOUNDARY_NONE, op.computes_on_halos, start, nn, op.halo_sizes, {std::vector<Field>(op.fields_in, op.fields_in + op.num_fields_in),op.profiles_in, op.num_profiles_in ,op.outputs_in,  op.num_outputs_in},3,op.red_black_state)},
            Region(RegionFamily::Compute_output, region_tag, BOUNDARY_NONE, op.computes_on_halos, start, nn, op.halo_sizes, {std::vector<Field>(op.fields_out, op.fields_out + op.num_fields_out),op.profiles_reduce_out,op.num_profiles_reduce_out,op.outputs_out, op.num_outputs_out},3,op.red_black_state),
@@ -2800,7 +2800,10 @@ ReduceTask::ReduceTask(AcTaskDefinition op, int order_, int region_tag, const Vo
 
     const auto& input_region = input_regions[0];
 
-    if(kernel_reduces_only_profiles(PROFILE_X,op.analysis_info))
+    //TP: only if the halos of the profiles are reduced in tasks of their own (see TASKTYPE_REDUCE in task_definitions_to_tasks),
+    //    otherwise this task reduces the whole profiles
+    if(!split_halos) {}
+    else if(kernel_reduces_only_profiles(PROFILE_X,op.analysis_info))
 	    reduces_only_prof = PROFILE_X;
     else if(kernel_reduces_only_profiles(PROFILE_Y,op.analysis_info))
 	    reduces_only_prof = PROFILE_Y;
@@ -2816,7 +2819,6 @@ ReduceTask::ReduceTask(AcTaskDefinition op, int order_, int region_tag, const Vo
 	    sub_comms[2] = dup_sub_comms();
     }
     cuda_aware_mpi_for_profiles = ac_get_info()[AC_use_cuda_aware_mpi] && ac_get_info()[AC_use_cuda_aware_mpi_for_profile_reductions];
-    batched = !AC_CPU_BUILD && ac_get_info()[AC_batched_profile_reductions];
     const auto& reduce_outputs = input_region.memory.reduce_outputs;
     for(size_t i = 0; i < reduce_outputs.size(); ++i)
     {
@@ -2826,17 +2828,7 @@ ReduceTask::ReduceTask(AcTaskDefinition op, int order_, int region_tag, const Vo
 	    if(reduce_outputs[i].type == AC_FLOAT_TYPE)  nothing_to_communicate &= !float_output_is_global[reduce_outputs[i].variable];
 #endif
     }
-   for(const auto& prof: input_regions[0].memory.profiles)
-   {
-	   reduces_profiles = true;
-	   //TP: with CUDA-aware MPI the device profile buffer is used directly. It is looked up in communicate()
-	   //    since the profile buffers are swapped and a pointer cached here could point to the wrong buffer
-	   if(!cuda_aware_mpi_for_profiles && !batched)
-	   {
-           	const size_t bytes = prof_size(prof,as_size_t(acDeviceGetLocalConfig(acGridGetDevice())[AC_mlocal]));
-		ERRCHK_CUDA_ALWAYS(acMallocHost((void**)&profile_comm_buffers[prof],bytes));
-	   }
-   }
+   reduces_profiles = input_regions[0].memory.profiles.size() > 0;
 
     name   = "Reduce " + std::to_string(order_) + ".(" + std::to_string(output_region.id.x) + "," +
            std::to_string(output_region.id.y) + "," + std::to_string(output_region.id.z) + ")";
@@ -2844,13 +2836,13 @@ ReduceTask::ReduceTask(AcTaskDefinition op, int order_, int region_tag, const Vo
     {
       requests[i] = MPI_REQUEST_NULL;
     }
-    if(batched) batched_setup();
+    batched_setup();
     task_type = TASKTYPE_REDUCE;
 }
 
 static MPI_Op to_mpi_op(const AcReduceOp op);
 
-//IK: batched profile reductions. All profiles of this task are transposed as before, then reduced with one
+//IK: the profile reductions are batched. All profiles of this task are transposed, then reduced with one
 //    segmented reduce into batch_d_out (one value per segment, profiles of the same type next to each other).
 //    batch_d_out is copied to the host in one copy (unless CUDA-aware), reduced with one MPI_Iallreduce per
 //    profile type and then written back to the profile buffers with one scatter kernel.
@@ -2901,6 +2893,8 @@ ReduceTask::batched_set_bounds(BatchedProfile& bp, const AcReduceBuffer& buf)
 void
 ReduceTask::batched_update_layout()
 {
+	//TP: there is no segmented reduce on CPUs (see batched_reduce)
+	if(AC_CPU_BUILD) return;
 	//TP: first make every slice large enough: growing one moves all of them, so after this no fetch reallocates the pool
 	for(const auto& bp : batch_profiles) acDeviceGetProfileReduceBuffer(device,bp.prof);
 	std::vector<AcReduceBuffer> bufs;
@@ -3014,14 +3008,15 @@ ReduceTask::batched_setup()
 		BatchedProfile bp{};
 		bp.prof = prof;
 		batched_set_bounds(bp,buf);
-		bp.count      = acGetProfileReduceNumSegments(prof,buf,bp.transposed_start,bp.transposed_end);
 		bp.out_offset = out_offset;
-		// Must match the amount the old path communicates for this profile
+		// The number of values of the profile that this task communicates
 		const size_t data_size = !on_halos() ? prof_count(prof,as_size_t(acDeviceGetLocalConfig(acGridGetDevice())[AC_mlocal])) :
 					 id == 0 ? n_size : NGHOST;
+		//TP: on CPUs the scratchpads hold the reduced profiles already (see batched_reduce)
+		bp.count      = AC_CPU_BUILD ? data_size : acGetProfileReduceNumSegments(prof,buf,bp.transposed_start,bp.transposed_end);
 		if(bp.count != data_size)
 		{
-			fprintf(stderr,"AC_batched_profile_reductions: profile %d gives %zu segments but %zu values are communicated\n",(int)prof,bp.count,data_size);
+			fprintf(stderr,"Batched profile reductions: profile %d gives %zu segments but %zu values are communicated\n",(int)prof,bp.count,data_size);
 			ERRCHK_ALWAYS(bp.count == data_size);
 		}
 		out_offset += bp.count;
@@ -3029,7 +3024,7 @@ ReduceTask::batched_setup()
 
 		const MPI_Comm comm = comm_of(prof);
 		if(batch_groups.empty() || batch_groups.back().comm != comm)
-			batch_groups.push_back(BatchedGroup{comm,bp.out_offset,0});
+			batch_groups.push_back(BatchedGroup{comm,bp.out_offset,0,NULL});
 		batch_groups.back().count += bp.count;
 		batch_profiles.push_back(bp);
 	}
@@ -3051,20 +3046,61 @@ void
 ReduceTask::batched_reduce()
 {
     if(batch_total == 0) return;
+    if(AC_CPU_BUILD)
+    {
+	    //TP: on CPUs the scratchpad of a profile holds the reduced profile laid out like the profile itself
+	    for(const auto& bp : batch_profiles)
+	    {
+		    const auto buf = acDeviceGetProfileReduceBuffer(device,bp.prof);
+		    memcpy(batch_d_out + bp.out_offset,buf.src.data + bp.dst_offset,bp.count*sizeof(AcReal));
+	    }
+	    return;
+    }
     batched_update_layout();
     for(size_t i = 0; i < batch_profiles.size(); ++i)
 	    acTransposeProfileWithBounds(batch_profiles[i].prof,batch_layout[i],stream,batch_profiles[i].start,batch_profiles[i].end);
     acSegmentedReduceBatched(stream,batch_d_in,batch_total,batch_d_begin,batch_d_end,batch_d_out,&batch_tmp,&batch_tmp_size,&batch_tmp_bytes);
 }
 
+//TP: the first destination of the group if the destinations of its profiles follow each other without gaps, otherwise NULL.
+//    Holds for the reductions over the whole domain when the profile buffers of the group are adjacent in ProfileBufferArray::in_pool,
+//    not for reductions on the halos (only parts of the profiles) or if only some of the profiles have been swapped
+AcReal*
+ReduceTask::contiguous_destination(const BatchedGroup& group)
+{
+    AcReal* first = NULL;
+    AcReal* next  = NULL;
+    for(const auto& bp : batch_profiles)
+    {
+	    if(bp.out_offset < group.out_offset || bp.out_offset >= group.out_offset + group.count) continue;
+	    AcReal* dst = acDeviceGetProfileBuffer(device,bp.prof) + bp.dst_offset;
+	    if(!first) first = dst;
+	    else if(dst != next) return NULL;
+	    next = dst + bp.count;
+    }
+    return first;
+}
+
 void
 ReduceTask::batched_communicate()
 {
+    //TP: the profile buffers are swapped, so the destinations are looked up now (as also batched_load does)
+    for(auto& group : batch_groups) group.dst = contiguous_destination(group);
     for(size_t g = 0; g < batch_groups.size(); ++g)
     {
-	    AcReal* buffer = (cuda_aware_mpi_for_profiles ? batch_d_out : batch_h_out) + batch_groups[g].out_offset;
-	    if(cuda_aware_mpi_for_profiles) check_mpi_device_buffer("MPI_Iallreduce (batched profiles)",name,buffer,batch_groups[g].count*sizeof(AcReal),-1,-1);
-	    MPI_Iallreduce(MPI_IN_PLACE,buffer,(int)batch_groups[g].count,AC_REAL_MPI_TYPE,MPI_SUM,batch_groups[g].comm,&requests[NUM_OUTPUTS + g]);
+	    const auto& group = batch_groups[g];
+	    AcReal* buffer = (cuda_aware_mpi_for_profiles ? batch_d_out : batch_h_out) + group.out_offset;
+	    const size_t bytes = group.count*sizeof(AcReal);
+	    if(cuda_aware_mpi_for_profiles && group.dst)
+	    {
+		    //TP: the destinations of the group are contiguous: MPI writes the results directly into the profiles, no scatter needed
+		    check_mpi_device_buffer("MPI_Iallreduce (batched profiles, send)",name,buffer,bytes,-1,-1);
+		    check_mpi_device_buffer("MPI_Iallreduce (batched profiles, recv)",name,group.dst,bytes,-1,-1);
+		    MPI_Iallreduce(buffer,group.dst,(int)group.count,AC_REAL_MPI_TYPE,MPI_SUM,group.comm,&requests[NUM_OUTPUTS + g]);
+		    continue;
+	    }
+	    if(cuda_aware_mpi_for_profiles) check_mpi_device_buffer("MPI_Iallreduce (batched profiles)",name,buffer,bytes,-1,-1);
+	    MPI_Iallreduce(MPI_IN_PLACE,buffer,(int)group.count,AC_REAL_MPI_TYPE,MPI_SUM,group.comm,&requests[NUM_OUTPUTS + g]);
     }
     const auto grid_comm = acGridMPIComm();
     for(size_t g = 0; g < scalar_groups.size(); ++g)
@@ -3104,15 +3140,24 @@ ReduceTask::batched_load()
 #endif
     }
     if(batch_total == 0) return;
-    if(!cuda_aware_mpi_for_profiles)
-	    ERRCHK_CUDA(acMemcpyAsync(batch_d_out,batch_h_out,batch_total*sizeof(AcReal),cudaMemcpyDefault,stream));
-    // The profile buffers are swapped, so look up the destinations now and upload them only if they changed
-    std::vector<AcProfileScatter> desc(batch_profiles.size());
-    for(size_t i = 0; i < batch_profiles.size(); ++i)
+    //TP: the groups with contiguous destinations (see batched_communicate) are copied directly into the profiles (or MPI wrote them there already),
+    //    the others go through batch_d_out and the scatter kernel
+    std::vector<AcProfileScatter> desc;
+    for(const auto& group : batch_groups)
     {
-	    const auto& bp = batch_profiles[i];
-	    desc[i] = AcProfileScatter{acDeviceGetProfileBuffer(device,bp.prof) + bp.dst_offset,bp.out_offset,bp.count};
+	    if(group.dst)
+	    {
+		    if(!cuda_aware_mpi_for_profiles)
+			    ERRCHK_CUDA(acMemcpyAsync(group.dst,batch_h_out + group.out_offset,group.count*sizeof(AcReal),cudaMemcpyDefault,stream));
+		    continue;
+	    }
+	    if(!cuda_aware_mpi_for_profiles)
+		    ERRCHK_CUDA(acMemcpyAsync(batch_d_out + group.out_offset,batch_h_out + group.out_offset,group.count*sizeof(AcReal),cudaMemcpyDefault,stream));
+	    for(const auto& bp : batch_profiles)
+		    if(bp.out_offset >= group.out_offset && bp.out_offset < group.out_offset + group.count)
+			    desc.push_back(AcProfileScatter{acDeviceGetProfileBuffer(device,bp.prof) + bp.dst_offset,bp.out_offset,bp.count});
     }
+    if(desc.empty()) return;
     bool changed = desc.size() != batch_desc_uploaded.size();
     for(size_t i = 0; !changed && i < desc.size(); ++i)
 	    changed = desc[i].dst != batch_desc_uploaded[i].dst || desc[i].src_offset != batch_desc_uploaded[i].src_offset || desc[i].count != batch_desc_uploaded[i].count;
@@ -3122,7 +3167,9 @@ ReduceTask::batched_load()
 	    ERRCHK_CUDA(acMemcpyAsync(batch_d_desc,batch_h_desc,desc.size()*sizeof(AcProfileScatter),cudaMemcpyHostToDevice,stream));
 	    batch_desc_uploaded = desc;
     }
-    acScatterProfiles(stream,batch_d_out,batch_d_desc,desc.size(),batch_max_count);
+    size_t max_count = 0;
+    for(const auto& d : desc) max_count = std::max(max_count,d.count);
+    acScatterProfiles(stream,batch_d_out,batch_d_desc,desc.size(),max_count);
 }
 
 bool
@@ -3165,72 +3212,7 @@ void
 ReduceTask::reduce()
 {
 	const auto& reduce_outputs = input_regions[0].memory.reduce_outputs;
-        const auto nn = acGetLocalNN(acDeviceGetLocalConfig(device));
-
-	if(batched) batched_reduce();
-	else if constexpr (NUM_PROFILES != 0)
-	{
-		for(const auto& prof : input_regions[0].memory.profiles)
-		{
-		   auto reduce_buf = acDeviceGetProfileReduceBuffer(device,prof);
-		   auto dst        = acDeviceGetProfileBuffer(device,prof);
-		   if(AC_CPU_BUILD)
-		   {
-           		const size_t bytes = prof_size(prof,as_size_t(acDeviceGetLocalConfig(acGridGetDevice())[AC_mlocal]));
-		        memcpy(dst,reduce_buf.src.data,bytes);
-			continue;
-		   }
-		   const int id = get_id();
-   		   const auto n_size = 
-   		           reduces_only_prof == PROFILE_X ? nn.x :
-   		           reduces_only_prof == PROFILE_Y ? nn.y :
-   		           reduces_only_prof == PROFILE_Z ? nn.z :
-   		           0;
-		    if(on_halos())
-		    {
-			    const size_t offset = id == 0 ? NGHOST : id == 1 ? NGHOST+n_size : 0;
-			    const size_t data_size = id == 0 ? n_size : NGHOST;
-			    dst += offset;
-			    const Volume start = 
-			    (Volume)
-			    {
-					reduces_only_prof == PROFILE_X ? offset : 0,
-					reduces_only_prof == PROFILE_Y ? offset : 0,
-					reduces_only_prof == PROFILE_Z ? offset : 0
-			    };
-			    const Volume end = 
-			    start + (Volume)
-			    {
-					reduces_only_prof == PROFILE_X ? data_size : reduce_buf.src.shape.x,
-					reduces_only_prof == PROFILE_Y ? data_size : reduce_buf.src.shape.y,
-					reduces_only_prof == PROFILE_Z ? data_size : reduce_buf.src.shape.z
-			    };
-			    const Volume transposed_start = (Volume){0,0,offset};
-			    const Volume transposed_end   = (Volume){reduce_buf.transposed.shape.x,reduce_buf.transposed.shape.y,offset+data_size};
-		    	    acReduceProfileWithBounds(prof,
-		    	    	   reduce_buf,
-		    	    	   dst,
-		    	    	   stream,
-			    	   start,
-			    	   end,
-			    	   transposed_start,
-			    	   transposed_end
-		    	        );
-		    }
-		    else
-		    {
-		    		acReduceProfileWithBounds(prof,
-					   reduce_buf,
-					   dst,
-					   stream,
-					   (Volume){0,0,0},
-					   acGetVolumeFromShape(reduce_buf.src.shape),
-					   (Volume){0,0,0},
-					   acGetVolumeFromShape(reduce_buf.transposed.shape)
-				    );
-		    }
-		}
-	}
+	batched_reduce();
     	for(size_t i = 0; i < reduce_outputs.size(); ++i)
     	{
 	    const auto var    = reduce_outputs[i].variable;
@@ -3273,42 +3255,7 @@ to_mpi_op(const AcReduceOp op)
 void
 ReduceTask::transfer_to_host()
 {
-   if(batched)
-   {
-	if(batch_total > 0) ERRCHK_CUDA(acMemcpyAsync(batch_h_out,batch_d_out,batch_total*sizeof(AcReal),cudaMemcpyDefault,stream));
-	return;
-   }
-   for(const auto& prof: input_regions[0].memory.profiles)
-   {
-	AcReal* dst = profile_comm_buffers[prof];
-	AcReal* src = acDeviceGetProfileBuffer(device,prof);
-
-	const int id = get_id();
-   	const auto nn = acGetLocalNN(acDeviceGetLocalConfig(device));
-   	const auto n_size = 
-   	        reduces_only_prof == PROFILE_X ? nn.x :
-   	        reduces_only_prof == PROFILE_Y ? nn.y :
-   	        reduces_only_prof == PROFILE_Z ? nn.z :
-   	        0;
-	if(on_halos())
-	{
-		if(id == 0)
-		{
-			dst += NGHOST;
-			src += NGHOST;
-		}
-
-		if(id == 1)
-		{
-			dst += NGHOST+n_size;
-			src += NGHOST+n_size;
-		}
-	}
-   	const int data_size = !on_halos() ? prof_count(prof,as_size_t(acDeviceGetLocalConfig(acGridGetDevice())[AC_mlocal])) :
-			       id == 0 ? n_size : NGHOST;
-        const size_t bytes = sizeof(AcReal)*as_size_t(data_size);
-        ERRCHK_CUDA(acMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, stream));
-   }
+   if(batch_total > 0) ERRCHK_CUDA(acMemcpyAsync(batch_h_out,batch_d_out,batch_total*sizeof(AcReal),cudaMemcpyDefault,stream));
 }
 
 bool
@@ -3330,107 +3277,14 @@ ReduceTask::get_id()
 }
 
 void
-ReduceTask::transfer_to_device()
-{
-   for(const auto& prof: input_regions[0].memory.profiles)
-   {
-	AcReal* dst = acDeviceGetProfileBuffer(device,prof);
-	AcReal* src = profile_comm_buffers[prof];
-
-	const int id = get_id();
-   	const auto nn = acGetLocalNN(acDeviceGetLocalConfig(device));
-   	const auto n_size = 
-   	        reduces_only_prof == PROFILE_X ? nn.x :
-   	        reduces_only_prof == PROFILE_Y ? nn.y :
-   	        reduces_only_prof == PROFILE_Z ? nn.z :
-   	        0;
-	if(on_halos())
-	{
-		if(id == 0)
-		{
-			dst += NGHOST;
-			src += NGHOST;
-		}
-
-		if(id == 1)
-		{
-			dst += NGHOST+n_size;
-			src += NGHOST+n_size;
-		}
-	}
-   	const int data_size = !on_halos() ? prof_count(prof,as_size_t(acDeviceGetLocalConfig(acGridGetDevice())[AC_mlocal])) :
-			       id == 0 ? n_size : NGHOST;
-        const size_t bytes = sizeof(AcReal)*as_size_t(data_size);
-        ERRCHK_CUDA(acMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, stream));
-   }
-}
-
-void
 ReduceTask::communicate()
 {
-   if(batched)
-   {
-	batched_communicate();
-	return;
-   }
-   const auto nn = acGetLocalNN(acDeviceGetLocalConfig(device));
-   const auto grid_comm = acGridMPIComm();
-   if constexpr(NUM_PROFILES != 0)
-   {
-   	for(const auto& prof: input_regions[0].memory.profiles)
-   	{
-		const int id = get_id();
-	        const AcSubCommunicators correct_sub_comms = sub_comms[id+1];
-   	        const MPI_Comm comm =
-   	     	   	prof_types[prof] == PROFILE_X ? correct_sub_comms.yz :
-   	     	   	prof_types[prof] == PROFILE_Y ? correct_sub_comms.xz :
-   	     	   	prof_types[prof] == PROFILE_Z ? correct_sub_comms.xy :
-
-   	     	   	(prof_types[prof] == PROFILE_XY || prof_types[prof] == PROFILE_YX) ? correct_sub_comms.z :
-   	     	   	(prof_types[prof] == PROFILE_XZ || prof_types[prof] == PROFILE_ZX) ? correct_sub_comms.y :
-   	     	   	(prof_types[prof] == PROFILE_YZ || prof_types[prof] == PROFILE_ZY) ? correct_sub_comms.x :
-   	     		MPI_COMM_NULL;
-
-   	        const auto n_size = 
-   	                reduces_only_prof == PROFILE_X ? nn.x :
-   	                reduces_only_prof == PROFILE_Y ? nn.y :
-   	                reduces_only_prof == PROFILE_Z ? nn.z :
-   	                0;
-		AcReal* buffer = cuda_aware_mpi_for_profiles ? acDeviceGetProfileBuffer(device,prof) : profile_comm_buffers[prof];
-		if(on_halos())
-		{
-			if (id == 0) buffer += NGHOST;
-			if (id == 1) buffer += NGHOST+n_size;
-		}
-   	        const int data_size = !on_halos() ? prof_count(prof,as_size_t(acDeviceGetLocalConfig(acGridGetDevice())[AC_mlocal])) :
-				id == 0 ? n_size  : NGHOST;
-		if(cuda_aware_mpi_for_profiles) check_mpi_device_buffer("MPI_Iallreduce (profile)",name,buffer,data_size*sizeof(AcReal),-1,-1);
-   	        MPI_Iallreduce(MPI_IN_PLACE,
-   	     		buffer,
-   	     		data_size,
-   	     		AC_REAL_MPI_TYPE,
-   	     		MPI_SUM,
-   	     		comm,
-			&requests[NUM_OUTPUTS + prof]
-		);
-   	}
-   }
-  const auto& reduce_outputs = input_regions[0].memory.reduce_outputs;
-  for(size_t i = 0; i < reduce_outputs.size(); ++i)
-  {
-	  const int var = reduce_outputs[i].variable;
-	  if(reduce_outputs[i].type == AC_REAL_TYPE  && real_output_is_global[var])   MPI_Iallreduce(MPI_IN_PLACE, &local_res_real[i],1,AC_REAL_MPI_TYPE,to_mpi_op(reduce_outputs[i].op),grid_comm,&requests[i]);
-	  if(reduce_outputs[i].type == AC_INT_TYPE   && int_output_is_global[var])    MPI_Iallreduce(MPI_IN_PLACE, &local_res_int[i],1,MPI_INT,to_mpi_op(reduce_outputs[i].op),grid_comm, &requests[i]);
-#if AC_DOUBLE_PRECISION
-	  if(reduce_outputs[i].type == AC_FLOAT_TYPE && float_output_is_global[var])  MPI_Iallreduce(MPI_IN_PLACE, &local_res_float[i],1,MPI_FLOAT,to_mpi_op(reduce_outputs[i].op),grid_comm, &requests[i]);
-#endif
-    }
+   batched_communicate();
 }
 void
 ReduceTask::load_outputs()
 {
-	if (batched) batched_load();
-	else if (!cuda_aware_mpi_for_profiles) transfer_to_device();
+	batched_load();
 	const auto& reduce_outputs = input_regions[0].memory.reduce_outputs;
     	for(size_t i = 0; i < reduce_outputs.size(); ++i)
     	{

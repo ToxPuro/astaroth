@@ -183,6 +183,11 @@ typedef struct {
 typedef struct {
   AcReal* in[NUM_PROFILES+1];
   AcReal* out[NUM_PROFILES+1];
+  //TP: the in and out buffers of all profiles are slices of these two allocations, ordered by profile type (and by Profile within a type)
+  //    without padding: then the reduced profiles of a reduce task are often contiguous and MPI can write the results directly into them
+  //    (see ReduceTask::batched_communicate)
+  AcReal* in_pool;
+  AcReal* out_pool;
 } ProfileBufferArray;
 
 typedef struct {
