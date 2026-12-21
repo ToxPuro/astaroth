@@ -94,6 +94,41 @@ typedef enum {
 
 #include "kernel_static_info.h"
 #include "stencilgen_calling_info.h"
+#include "kernel_helper_lambdas.h"
+
+//TP: the helper lambdas referenced by the kernel being generated (see kernel_helper_lambdas.h), NULL if not known
+//    (not generating a single kernel or the file is missing), in which case all helpers are emitted as before
+static char* kernel_helper_references = NULL;
+static void
+load_kernel_helper_references(const int curr_kernel)
+{
+	FILE* fp = fopen(AC_KERNEL_HELPER_REFERENCES_FILE, "r");
+	if(!fp) return;
+	char* line = NULL;
+	size_t capacity = 0;
+	int kernel = 0;
+	ssize_t len;
+	while((len = getline(&line, &capacity, fp)) >= 0)
+	{
+		if(kernel++ != curr_kernel) continue;
+		if(len > 0 && line[len-1] == '\n') line[len-1] = '\0';
+		//TP: padded with spaces to find whole names with strstr
+		kernel_helper_references = malloc(strlen(line) + 3);
+		sprintf(kernel_helper_references, " %s ", line);
+		break;
+	}
+	free(line);
+	fclose(fp);
+}
+//TP: whether the kernel references the helper lambda name directly (not through an other helper)
+static bool
+kernel_references(const char* name)
+{
+	if(!kernel_helper_references) return true;
+	char padded[256];
+	snprintf(padded, sizeof(padded), " %s ", name);
+	return strstr(kernel_helper_references, padded) != NULL;
+}
 
 static const int AC_STENCIL_CALL = (1 << 2);
 //TP: set together with AC_STENCIL_CALL if the stencil is called on the field only in the hoisted iteration-specific calls of long rolled loops (see loop_hoisting.h)
@@ -1403,11 +1438,18 @@ gen_complex_funcs(const int curr_kernel)
 void
 gen_kernel_write_funcs(const int curr_kernel)
 {
-
+    //TP: the helpers are emitted only if referenced by the kernel or by an other emitted helper (see kernel_helper_lambdas.h)
+    if(kernel_references("AC_INTERNAL_write_vtxbuf_complex"))
+    {
     printf("const auto AC_INTERNAL_write_vtxbuf_complex __attribute__((unused)) = [&](const ComplexField& handle, const int& x, const int& y, const int& z, const AcComplex& value){");
     printf("vba.complex_in[handle][DEVICE_VTXBUF_IDX(x,y,z)] = value;");
     printf("};");
+    }
 
+    const bool gen_read_vtxbuf3 = kernel_references("AC_INTERNAL_read_vtxbuf3");
+    const bool gen_read_vtxbuf4 = kernel_references("AC_INTERNAL_read_vtxbuf4");
+    if(kernel_references("AC_INTERNAL_read_vtxbuf") || gen_read_vtxbuf3 || gen_read_vtxbuf4)
+    {
     printf("const auto AC_INTERNAL_read_vtxbuf __attribute__((unused)) = [&](const Field& handle, const int& x, const int& y, const int& z) {");
     printf("switch (handle) {");
     if(written_fields_disjoint_from_read(curr_kernel))
@@ -1438,12 +1480,17 @@ gen_kernel_write_funcs(const int curr_kernel)
     }
     printf("}");
     printf("};");
+    }
 
+    if(kernel_references("AC_INTERNAL_read_vtxbuf_complex"))
+    {
     printf("[[maybe_unused]] const auto AC_INTERNAL_read_vtxbuf_complex __attribute__((unused)) = [&](const ComplexField& handle, const int& x, const int& y, const int& z) {");
     printf("return vba.complex_in[handle][DEVICE_VARIABLE_VTXBUF_IDX(x,y,z,VAL(AC_mlocal))];");
     printf("};");
+    }
 
-
+    if(gen_read_vtxbuf3)
+    {
     printf("[[maybe_unused]] const auto AC_INTERNAL_read_vtxbuf3 __attribute__((unused)) = [&](const Field3& handle, const int& x, const int& y, const int& z) {");
     printf("return (AcReal3){");
     printf("AC_INTERNAL_read_vtxbuf(handle.x,x,y,z),");
@@ -1451,7 +1498,10 @@ gen_kernel_write_funcs(const int curr_kernel)
     printf("AC_INTERNAL_read_vtxbuf(handle.z,x,y,z),");
     printf("};");
     printf("};");
+    }
 
+    if(gen_read_vtxbuf4)
+    {
     printf("[[maybe_unused]] const auto AC_INTERNAL_read_vtxbuf4 __attribute__((unused)) = [&](const Field4& handle, const int& x, const int& y, const int& z) {");
     printf("return (AcReal4){");
     printf("AC_INTERNAL_read_vtxbuf(handle.x,x,y,z),");
@@ -1460,6 +1510,7 @@ gen_kernel_write_funcs(const int curr_kernel)
     printf("AC_INTERNAL_read_vtxbuf(handle.w,x,y,z),");
     printf("};");
     printf("};");
+    }
 
   // Write vba.out
   #if 1
@@ -1470,60 +1521,87 @@ gen_kernel_write_funcs(const int curr_kernel)
 	    written_profile |= write_called_profile[curr_kernel][profile];
     if(written_profile)
     {
+    if(kernel_references("write_profile_x"))
+    {
     	printf("const auto write_profile_x __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.y == NGHOST && vertexIdx.z == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.x] = value;");
     	printf("}");
     	printf("};");
+    }
 	
+    if(kernel_references("write_profile_y"))
+    {
     	printf("const auto write_profile_y __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.x == NGHOST && vertexIdx.z == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.y] = value;");
     	printf("}");
     	printf("};");
+    }
 
+    if(kernel_references("write_profile_z"))
+    {
     	printf("const auto write_profile_z __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.x == NGHOST && vertexIdx.y == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.z] = value;");
     	printf("}");
     	printf("};");
+    }
 
+    if(kernel_references("write_profile_xy"))
+    {
     	printf("const auto write_profile_xy __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.z == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.y] = value;");
     	printf("}");
     	printf("};");
+    }
 
+    if(kernel_references("write_profile_xz"))
+    {
     	printf("const auto write_profile_xz __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.y == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.x + VAL(AC_mlocal).x*vertexIdx.z] = value;");
     	printf("}");
     	printf("};");
+    }
 
 
+    if(kernel_references("write_profile_yx"))
+    {
     	printf("const auto write_profile_yx __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.z == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.x] = value;");
     	printf("}");
     	printf("};");
+    }
 
+    if(kernel_references("write_profile_yz"))
+    {
     	printf("const auto write_profile_yz __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.x == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.y + VAL(AC_mlocal).y*vertexIdx.z] = value;");
     	printf("}");
     	printf("};");
+    }
 	
+    if(kernel_references("write_profile_zx"))
+    {
     	printf("const auto write_profile_zx __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.y == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.x] = value;");
     	printf("}");
     	printf("};");
+    }
 
+    if(kernel_references("write_profile_zy"))
+    {
     	printf("const auto write_profile_zy __attribute__((unused)) = [&](const Profile& handle, const AcReal& value) {if((int)handle >= NUM_PROFILES) return;");
 	printf("if(vertexIdx.x == NGHOST){");
     	printf("  vba.profiles.out[handle][vertexIdx.z + VAL(AC_mlocal).z*vertexIdx.y] = value;");
     	printf("}");
     	printf("};");
+    }
 
     }
 
@@ -1533,14 +1611,14 @@ gen_kernel_write_funcs(const int curr_kernel)
 	    written_something |= write_called[curr_kernel][field];
     if(!written_something) 
     {
-	if(write_base_called_statically[curr_kernel])
+	if(write_base_called_statically[curr_kernel] && kernel_references("write_base"))
 	{
     		printf("const auto write_base __attribute__((unused)) = [&](const Field&, const AcReal&) {};");
 	}
-    	printf("const auto AC_INTERNAL_write_vtxbuf __attribute__((unused)) = [&](const Field&, const int&, const int&, const int&, const AcReal& ){};");
-    	printf("const auto AC_INTERNAL_write_vtxbuf_at_current_point __attribute__((unused)) = [&](const Field&, const AcReal&){};");
-    	printf("const auto AC_INTERNAL_write_vtxbuf3 __attribute__((unused)) = [&](const Field3&, const int&, const int&, const int&, const AcReal3&){};");
-    	printf("const auto AC_INTERNAL_write_vtxbuf4 __attribute__((unused)) = [&](const Field4&, const int&, const int&, const int&, const AcReal4&){};");
+    	if(kernel_references("AC_INTERNAL_write_vtxbuf"))                  printf("const auto AC_INTERNAL_write_vtxbuf __attribute__((unused)) = [&](const Field&, const int&, const int&, const int&, const AcReal& ){};");
+    	if(kernel_references("AC_INTERNAL_write_vtxbuf_at_current_point")) printf("const auto AC_INTERNAL_write_vtxbuf_at_current_point __attribute__((unused)) = [&](const Field&, const AcReal&){};");
+    	if(kernel_references("AC_INTERNAL_write_vtxbuf3"))                 printf("const auto AC_INTERNAL_write_vtxbuf3 __attribute__((unused)) = [&](const Field3&, const int&, const int&, const int&, const AcReal3&){};");
+    	if(kernel_references("AC_INTERNAL_write_vtxbuf4"))                 printf("const auto AC_INTERNAL_write_vtxbuf4 __attribute__((unused)) = [&](const Field4&, const int&, const int&, const int&, const AcReal4&){};");
 	return;
     }
     if(has_buffered_writes(kernel_names[curr_kernel]))
@@ -1552,6 +1630,7 @@ gen_kernel_write_funcs(const int curr_kernel)
 	      //TP: field is buffered written but not read, for now simply set value to 0
 	      printf("AcReal f%s_svalue_stencil = 0.0;",field_names[field]);
 	    }
+	    if(!kernel_references("write_base")) return;
 	    printf("const auto write_base __attribute__((unused)) = [&](const Field& handle, const AcReal& value) {");
             printf("switch (handle) {");
   	    for (int field = 0; field < NUM_ALL_FIELDS; ++field)
@@ -1567,6 +1646,8 @@ gen_kernel_write_funcs(const int curr_kernel)
     const bool AC_NON_TEMPORAL_WRITES = false;
     if(!AC_NON_TEMPORAL_WRITES)
     {
+    	if(kernel_references("write_base"))
+    	{
     	printf("const auto write_base __attribute__((unused)) = [&](const Field& handle, const AcReal& value) {");
 	printf("switch (handle) {");
 	for(int field = 0; field < NUM_ALL_FIELDS; ++field)
@@ -1604,7 +1685,10 @@ gen_kernel_write_funcs(const int curr_kernel)
 	}
 	printf("}");
     	printf("};");
+    	}
 
+    	if(kernel_references("write_at_point"))
+    	{
     	printf("const auto write_at_point __attribute__((unused)) = [&](const Field& handle, const AcReal& value, const int& x, const int& y, const int& z) {");
 	printf("switch (handle) {");
 	for(int field = 0; field < NUM_ALL_FIELDS; ++field)
@@ -1625,7 +1709,13 @@ gen_kernel_write_funcs(const int curr_kernel)
     	printf("default: {((AcReal*)vba.out[handle])[DEVICE_VTXBUF_IDX(x,y,z)] = value;}");
 	printf("}");
     	printf("};");
+    	}
 
+    	const bool gen_write_vtxbuf_at_current_point = kernel_references("AC_INTERNAL_write_vtxbuf_at_current_point");
+    	const bool gen_write_vtxbuf3 = kernel_references("AC_INTERNAL_write_vtxbuf3");
+    	const bool gen_write_vtxbuf4 = kernel_references("AC_INTERNAL_write_vtxbuf4");
+    	if(kernel_references("AC_INTERNAL_write_vtxbuf") || gen_write_vtxbuf_at_current_point || gen_write_vtxbuf3 || gen_write_vtxbuf4)
+    	{
     	printf("const auto AC_INTERNAL_write_vtxbuf __attribute__((unused)) = [&](const Field& handle, const int& x, const int& y, const int& z, const AcReal& value){");
 	printf("switch (handle) {");
 	for(int field = 0; field < NUM_FIELDS; ++field)
@@ -1639,24 +1729,33 @@ gen_kernel_write_funcs(const int curr_kernel)
     	printf("default: {((AcReal*)vba.in[handle])[DEVICE_VARIABLE_VTXBUF_IDX(x,y,z,VAL(AC_mlocal))] = value;}");
 	printf("}");
     	printf("};");
+    	}
 
+    	if(gen_write_vtxbuf_at_current_point)
+    	{
     	printf("const auto AC_INTERNAL_write_vtxbuf_at_current_point __attribute__((unused)) = [&](const Field& handle,const AcReal& value){");
 	printf("AC_INTERNAL_write_vtxbuf(handle,vertexIdx.x,vertexIdx.y,vertexIdx.z,value);");
     	printf("};");
+    	}
 
+    	if(gen_write_vtxbuf3)
+    	{
     	printf("const auto AC_INTERNAL_write_vtxbuf3 __attribute__((unused)) = [&](const Field3& handle, const int& x, const int& y, const int& z, const AcReal3& value){");
 	printf("AC_INTERNAL_write_vtxbuf(handle.x,x,y,z,value.x);");
 	printf("AC_INTERNAL_write_vtxbuf(handle.y,x,y,z,value.y);");
 	printf("AC_INTERNAL_write_vtxbuf(handle.z,x,y,z,value.z);");
     	printf("};");
+    	}
 
-
+    	if(gen_write_vtxbuf4)
+    	{
     	printf("const auto AC_INTERNAL_write_vtxbuf4 __attribute__((unused)) = [&](const Field4& handle, const int& x, const int& y, const int& z, const AcReal4& value){");
 	printf("AC_INTERNAL_write_vtxbuf(handle.x,x,y,z,value.x);");
 	printf("AC_INTERNAL_write_vtxbuf(handle.y,x,y,z,value.y);");
 	printf("AC_INTERNAL_write_vtxbuf(handle.z,x,y,z,value.z);");
 	printf("AC_INTERNAL_write_vtxbuf(handle.w,x,y,z,value.w);");
     	printf("};");
+    	}
 
 
     }
@@ -2032,6 +2131,11 @@ print_warp_reduce_func(const char* datatype, const char* define_name, const Redu
 void
 print_reduce_func(const char* datatype, const char* define_name, const char* enum_name, const int curr_kernel, const char** names, const int* is_reduced, const size_t n_elems, const ReduceOp op)
 {
+	{
+		char name[256];
+		snprintf(name, sizeof(name), "reduce_%s_%s", reduce_op_to_name(op), define_name);
+		if(!kernel_references(name)) return;
+	}
     	if(!get_num_reduced_vars(n_elems,is_reduced,op))
 	{
         	printf("[[maybe_unused]] const auto reduce_%s_%s __attribute__((unused)) = [&](%s, const %sOutputParam&) {};",reduce_op_to_name(op), define_name, datatype,enum_name);
@@ -2230,7 +2334,7 @@ prefetch_output_elements_and_gen_prev_function(const bool gen_mem_accesses, cons
   for(int field = 0;  field < NUM_ALL_FIELDS; ++field) gen_previous |= previous_accessed[cur_kernel][field];
   if(!gen_previous) 
   {
-  	printf("const auto previous_base __attribute__((unused)) = [&](const Field& field) {(void)field; return (AcReal)NAN;};");
+  	if(kernel_references("previous_base")) printf("const auto previous_base __attribute__((unused)) = [&](const Field& field) {(void)field; return (AcReal)NAN;};");
 	return;
   }
   for (int field = 0; field < NUM_ALL_FIELDS; ++field)
@@ -2709,6 +2813,11 @@ gen_stencil_functions(const int curr_kernel)
   }
   for (int ray = 0; ray < NUM_RAYS; ++ray)
   {
+      char incoming_name[256], outgoing_name[256];
+      snprintf(incoming_name, sizeof(incoming_name), "incoming_%s", ray_names[ray]);
+      snprintf(outgoing_name, sizeof(outgoing_name), "outgoing_%s", ray_names[ray]);
+      if(kernel_references(incoming_name))
+      {
       printf("const auto incoming_%s __attribute__((unused)) = [&](const Field& field) {"
              "switch (field) {"
       		,ray_names[ray]);
@@ -2722,7 +2831,10 @@ gen_stencil_functions(const int curr_kernel)
       printf("default: return (AcReal)NAN;");
       printf("}"
              "};");
+      }
 
+      if(kernel_references(outgoing_name))
+      {
       printf("const auto outgoing_%s __attribute__((unused)) = [&](const Field& field) {"
              "switch (field) {"
       		,ray_names[ray]);
@@ -2736,6 +2848,7 @@ gen_stencil_functions(const int curr_kernel)
       printf("default: return (AcReal)NAN;");
       printf("}"
              "};");
+      }
 
   }
 }
@@ -3317,6 +3430,7 @@ main(int argc, char** argv)
   }
   else if (argc == 3) {
     const int curr_kernel = atoi(argv[2]);
+    load_kernel_helper_references(curr_kernel);
     gen_kernel_body(curr_kernel);
     gen_kernel_write_funcs(curr_kernel);
   }

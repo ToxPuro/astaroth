@@ -360,6 +360,18 @@ get_kernel_function_contiguous(const AcKernel kernel, const int launch_bound, co
 }
 #endif
 
+//TP: acc does not generate the kernels whose body is empty after its optimizations: their entries in the kernel tables are NULL
+//    (see write_kernel_tables in codegen.c). Launching them would do nothing, so they are skipped (also their autotuning)
+static bool
+kernel_is_empty(const AcKernel kernel)
+{
+#if AC_CONTIGUOUS_KERNELS_ONLY
+  return kernels_contiguous[kernel] == NULL;
+#else
+  return kernels[kernel] == NULL;
+#endif
+}
+
 static std::vector<TBConfig> tbconfigs;
 
 //TP: thread block loop factors are chosen per kernel (not per launch dims) since all launches of a kernel have to write the
@@ -999,6 +1011,7 @@ get_contiguous_vba(const AcKernel kernel, const VertexBufferArray& vba, DeviceVe
 static AcResult
 launch_kernel_base(const AcKernel kernel, const int3 start, const int3 end, VertexBufferArray vba, const dim3 bpg, const dim3 tpb, const size_t smem, const cudaStream_t stream, bool perform_error_check, const int requested_launch_bound)
 {
+  if (kernel_is_empty(kernel)) return AC_SUCCESS;
   const int launch_bound = get_launch_bound(requested_launch_bound,tpb.x*tpb.y*tpb.z);
   (void)launch_bound;
   //TP: kernels with thread block loops launch their variant without them if the loops would run only once
@@ -1969,6 +1982,13 @@ getOptimalTBConfig(const AcKernel kernel, const int3 start, const int3 end, Vert
     if (c.kernel == kernel && c.dims == dims)
       return c;
 
+  //TP: nothing to tune for an empty kernel since it is never launched (see kernel_is_empty)
+  if (kernel_is_empty(kernel))
+  {
+    TBConfig c = {kernel, dims, (dim3){1,1,1}, 0};
+    tbconfigs.push_back(c);
+    return c;
+  }
   TBConfig c = autotune(kernel,start,end,vba);
   tbconfigs.push_back(c);
   return c;

@@ -36,7 +36,7 @@
 #include "errchk.h"
 #include "kernels.h"
 #include "math_utils.h"
-#include "random.cuh"
+//TP: random.cuh is not included here since it is heavy to parse, split_user_kernels (ac.y) includes it in the files that use rand_uniform
 #include "static_analysis.h"
 
 typedef void (*Kernel)(const int3, const int3, DeviceVertexBufferArray vba);

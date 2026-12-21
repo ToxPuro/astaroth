@@ -33,6 +33,10 @@ void gen_extra_funcs(const ASTNode* root, FILE* stream);
 void preprocess(ASTNode* root, const bool optimize_conditionals);
 
 void gen_output_files(ASTNode* root);
+//TP: whether the body of the kernel (by DSL name) is empty after the last code generation pass, see gen_kernels_recursive
+bool acc_kernel_is_empty(const char* name);
+//TP: writes the tables of the kernel function pointers (user_kernel_tables.h), with NULL for the empty kernels if skip_empty
+void write_kernel_tables(const bool skip_empty);
 
 void gen_boundcond_kernels(const ASTNode* root_in, FILE* stream);
 

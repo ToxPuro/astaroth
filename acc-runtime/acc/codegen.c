@@ -42,6 +42,7 @@
 #include "source_manager.h"
 #include "tab.h"
 #include "warp_reduce.h"
+#include "kernel_helper_lambdas.h"
 
 static string_vec primitive_datatypes = VEC_INITIALIZER;
 #define INT_STR       primitive_datatypes.data[0]
@@ -9169,6 +9170,30 @@ sink_accumulators(ASTNode* node)
 	return res;
 }
 
+//TP: the kernels (by DSL name) whose bodies are empty after all optimizations of the last code generation pass (see gen_kernels_recursive).
+//    They are not generated (split_user_kernels) and their entries in the kernel tables are NULL, which tells the runtime to skip their launches
+static string_vec ac_empty_kernels = VEC_INITIALIZER;
+//TP: the kernels in the order of the AcKernel enum
+static string_vec ac_kernel_table_names = VEC_INITIALIZER;
+#define AC_KERNEL_TABLES_FILE "user_kernel_tables.h"
+//TP: the body of a kernel is empty if it has no statements (besides empty ones) and nothing was appended after it (e.g. by gen_kernel_postfixes).
+//    The code stencilgen puts before the body (the computation of the indices, the preloads of the stencils, the helper lambdas)
+//    has no effect without a body that uses it, so then launching the kernel does nothing
+static bool
+kernel_body_is_empty(const ASTNode* compound_statement)
+{
+  char* text = NULL;
+  size_t text_size = 0;
+  FILE* fp = open_memstream(&text, &text_size);
+  if (compound_statement->lhs) print_node_text(fp, compound_statement->lhs);
+  if (compound_statement->postfix) fprintf(fp, "%s", compound_statement->postfix);
+  fclose(fp);
+  bool empty = true;
+  for (const char* c = text; *c && empty; ++c)
+    empty = isspace((unsigned char)*c) || *c == '{' || *c == '}' || *c == ';';
+  free(text);
+  return empty;
+}
 static void
 gen_kernels_recursive(const ASTNode* node, char** dfunctions,
             const bool gen_mem_accesses, int* curr_kernel, gen_kernels_dfunc_info* dfunc_info)
@@ -9192,6 +9217,7 @@ gen_kernels_recursive(const ASTNode* node, char** dfunctions,
     assert(node->rhs);
     assert(node->rhs->rhs);
     ASTNode* compound_statement = node->rhs->rhs;
+    if (!gen_mem_accesses && kernel_body_is_empty(compound_statement)) push(&ac_empty_kernels, strdup(name));
 
     append_to_prefix(prefix, &prefix_len, len, compound_statement->prefix ? compound_statement->prefix : "");
 
@@ -9281,13 +9307,70 @@ gen_kernels_recursive(const ASTNode* node, char** dfunctions,
     gen_kernels_recursive(node->rhs, dfunctions, gen_mem_accesses,curr_kernel,dfunc_info);
 }
 
+//TP: writes the names of the helper lambdas of stencilgen each kernel references (see kernel_helper_lambdas.h).
+//    The kernel text is the one at the start of gen_kernels: the later replacements of stencil and previous() calls with preloaded values
+//    only remove references, so at worst a helper is emitted without being used.
+//    The device functions are the ones gen_kernels_recursive emits into the kernel.
+static void
+write_kernel_helper_references_recursive(const ASTNode* node, char** dfunctions, gen_kernels_dfunc_info* dfunc_info, FILE* dst)
+{
+  if (node->lhs) write_kernel_helper_references_recursive(node->lhs, dfunctions, dfunc_info, dst);
+  if (node->type & NODE_KFUNCTION) {
+    const char* name = get_node_by_token(IDENTIFIER,node->lhs)->buffer;
+    const int_vec called_dfuncs = calling_info.called_funcs[str_vec_get_index(calling_info.names,name)];
+    char* text = NULL;
+    size_t text_size = 0;
+    FILE* fp = open_memstream(&text, &text_size);
+    print_node_text(fp, node->rhs->rhs);
+    for(size_t j = 0; j < called_dfuncs.size; ++j)
+      if(called_dfuncs.data[j] >= 0 && (size_t)called_dfuncs.data[j] < calling_info.names.size) dfunc_info->called[called_dfuncs.data[j]] = true;
+    for(size_t index = 0; index < dfunc_info->n; ++index)
+    {
+      const int call_index = dfunc_info->call_index[index];
+      if(call_index >= 0 && dfunc_info->called[call_index]) fprintf(fp, "\n%s", dfunctions[dfunc_info->dfunc_index[index]]);
+    }
+    for(size_t j = 0; j < called_dfuncs.size; ++j)
+      if(called_dfuncs.data[j] >= 0 && (size_t)called_dfuncs.data[j] < calling_info.names.size) dfunc_info->called[called_dfuncs.data[j]] = false;
+    fclose(fp);
+    //TP: each name once
+    string_vec found = VEC_INITIALIZER;
+    for(const char* c = text; *c;)
+    {
+      if(isalpha((unsigned char)*c) || *c == '_')
+      {
+        const char* ident = c;
+        while(isalnum((unsigned char)*c) || *c == '_') ++c;
+        const size_t len = c - ident;
+        if(ac_is_kernel_helper_lambda_name(ident, len))
+        {
+          bool seen = false;
+          for(size_t i = 0; i < found.size && !seen; ++i) seen = strlen(found.data[i]) == len && !strncmp(found.data[i], ident, len);
+          if(!seen)
+          {
+            push(&found, strndup(ident, len));
+            fprintf(dst, "%s%.*s", found.size == 1 ? "" : " ", (int)len, ident);
+          }
+        }
+      }
+      else if(isdigit((unsigned char)*c))
+        while(isalnum((unsigned char)*c) || *c == '_' || *c == '.') ++c;
+      else
+        ++c;
+    }
+    fprintf(dst, "\n");
+    for(size_t i = 0; i < found.size; ++i) free((char*)found.data[i]);
+    free_str_vec(&found);
+    free(text);
+  }
+  if (node->rhs) write_kernel_helper_references_recursive(node->rhs, dfunctions, dfunc_info, dst);
+}
+
 static void
 gen_kernels(const ASTNode* node, char** dfunctions,
             const bool gen_mem_accesses)
 {
   	traverse(node, NODE_DCONST | NODE_VARIABLE | NODE_FUNCTION | NODE_STENCIL | NODE_NO_OUT, NULL);
 	int curr_kernel = 0;
-	if(!gen_mem_accesses) gen_kernel_stencils_in_parallel(count_kernel_functions(node));
 	//TP: the selection of the emitted dfuncs assumes the calling info reflects the tree after inlining (inlined functions are not emitted).
 	//    It is redone in generate_minimized_code only if that runs, and never in the analysis pass: otherwise e.g. the functions returning arrays,
 	//    which are always inlined since they can not be lambdas, are emitted and fail to compile (auto res; without an initializer).
@@ -9295,6 +9378,16 @@ gen_kernels(const ASTNode* node, char** dfunctions,
 	const funcs_calling_info saved_calling_info = calling_info;
 	gen_calling_info(node);
 	gen_kernels_dfunc_info dfunc_info = get_gen_kernels_dfunc_info();
+	//TP: after the calling info is updated since the references of the emitted device functions are included
+	if(!gen_mem_accesses)
+	{
+		FILE* fp = fopen(AC_KERNEL_HELPER_REFERENCES_FILE, "w");
+		if(!fp) fatal("Was not able to open %s\n", AC_KERNEL_HELPER_REFERENCES_FILE);
+		write_kernel_helper_references_recursive(node, dfunctions, &dfunc_info, fp);
+		fclose(fp);
+		gen_kernel_stencils_in_parallel(count_kernel_functions(node));
+	}
+	else remove(AC_KERNEL_HELPER_REFERENCES_FILE);
 	preloaded_replacement_root = node;
 	gen_kernels_recursive(node,dfunctions,gen_mem_accesses,&curr_kernel,&dfunc_info);
 	free_gen_kernels_dfunc_info(&dfunc_info);
@@ -10262,6 +10355,99 @@ gen_user_defines(const ASTNode* root_in, const char* out)
   end_arena_pass(&pass,root);
 }
 
+bool
+acc_kernel_is_empty(const char* name)
+{
+  for (size_t i = 0; i < ac_empty_kernels.size; ++i)
+    if (!strcmp(ac_empty_kernels.data[i], name)) return true;
+  return false;
+}
+static void
+reset_empty_kernels(void)
+{
+  for (size_t i = 0; i < ac_empty_kernels.size; ++i) free((char*)ac_empty_kernels.data[i]);
+  free_str_vec(&ac_empty_kernels);
+}
+//TP: writes the tables of the kernel function pointers: kernels[], kernels_contiguous[] and the launch bound variants.
+//    The entries of the kernels for which is_empty returns true are NULL and their variants are not declared
+static void
+write_kernel_tables_to(FILE* fp, const string_vec* names, const char* kernel_name_prefix, const bool analysis_kernels, bool (*is_empty)(const char*))
+{
+  //TP: with AC_CONTIGUOUS_KERNELS_ONLY the default variants are not compiled (see split_user_kernels)
+  //    so there is no kernels[] array, only kernels_contiguous[]
+  fprintf(fp, "%sstatic const Kernel kernels[] = {\n", analysis_kernels ? "" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
+  for (size_t i = 0; i < names->size; ++i) {
+    if (is_empty && is_empty(names->data[i])) fprintf(fp, "  NULL,\n");
+    else fprintf(fp, "  %s_%s,\n", kernel_name_prefix, names->data[i]);
+  }
+  fprintf(fp, "};%s", analysis_kernels ? "" : "\n#endif");
+  if (analysis_kernels) return;
+
+  // Contiguous variants: same kernel bodies but take DeviceVertexBufferArrayContiguous,
+  // i.e. the field pointers are passed as a common base + stride.
+  // The definitions are generated by split_user_kernels (ac.y).
+  fprintf(fp, "\n#if AC_CONTIGUOUS_KERNELS\n"
+              "typedef void (*KernelContiguous)(const int3, const int3, DeviceVertexBufferArrayContiguous vba);\n");
+  for (size_t i = 0; i < names->size; ++i) {
+    if (is_empty && is_empty(names->data[i])) continue;
+    fprintf(fp, "void __global__ %s_%s" CONTIGUOUS_KERNEL_SUFFIX "(const int3 start, const int3 end, DeviceVertexBufferArrayContiguous vba);\n",
+            kernel_name_prefix, names->data[i]);
+  }
+  fprintf(fp, "static const KernelContiguous kernels_contiguous[] = {\n");
+  for (size_t i = 0; i < names->size; ++i) {
+    if (is_empty && is_empty(names->data[i])) fprintf(fp, "  NULL,\n");
+    else fprintf(fp, "  %s_%s" CONTIGUOUS_KERNEL_SUFFIX ",\n", kernel_name_prefix, names->data[i]);
+  }
+  fprintf(fp, "};\n#endif");
+
+  //TP: the launch bound variants (see split_user_kernels): kernels_launch_bounded[b][kernel] is the kernel with
+  //    __launch_bounds__(ac_launch_bounds[b]). The one with B == MAX_THREADS_PER_BLOCK is the default kernel.
+  const int launch_bounds[] = AC_LAUNCH_BOUNDS_INITIALIZER;
+  const int num_launch_bounds = sizeof(launch_bounds)/sizeof(launch_bounds[0]);
+  fprintf(fp, "\n#if AC_LAUNCH_BOUND_VARIANTS\n#define AC_NUM_LAUNCH_BOUND_VARIANTS %d\n"
+              "static const int ac_launch_bounds[AC_NUM_LAUNCH_BOUND_VARIANTS] = {", num_launch_bounds);
+  for (int b = 0; b < num_launch_bounds; ++b)
+    fprintf(fp, "%d%s", launch_bounds[b], b + 1 < num_launch_bounds ? "," : "};\n");
+  for (int b = 0; b < num_launch_bounds; ++b)
+    fprintf(fp, "#if MAX_THREADS_PER_BLOCK == %d\n#define AC_LB_NAME_%d(name) name\n#else\n"
+                "#define AC_LB_NAME_%d(name) name##" LAUNCH_BOUND_KERNEL_SUFFIX "%d\n#endif\n",
+                launch_bounds[b], launch_bounds[b], launch_bounds[b], launch_bounds[b]);
+  for (int contiguous = 0; contiguous < 2; ++contiguous) {
+    const char* suffix = contiguous ? CONTIGUOUS_KERNEL_SUFFIX : "";
+    fprintf(fp, "%s", contiguous ? "#if AC_CONTIGUOUS_KERNELS\n" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
+    for (int b = 0; b < num_launch_bounds; ++b)
+      for (size_t i = 0; i < names->size; ++i) {
+        if (is_empty && is_empty(names->data[i])) continue;
+        fprintf(fp, "void __global__ AC_LB_NAME_%d(%s_%s%s)(const int3 start, const int3 end, %s vba);\n",
+                launch_bounds[b], kernel_name_prefix, names->data[i], suffix,
+                contiguous ? "DeviceVertexBufferArrayContiguous" : "DeviceVertexBufferArray");
+      }
+    fprintf(fp, "static const %s kernels%s_launch_bounded[AC_NUM_LAUNCH_BOUND_VARIANTS][NUM_KERNELS] = {\n",
+            contiguous ? "KernelContiguous" : "Kernel", suffix);
+    for (int b = 0; b < num_launch_bounds; ++b) {
+      fprintf(fp, "{\n");
+      for (size_t i = 0; i < names->size; ++i) {
+        if (is_empty && is_empty(names->data[i])) fprintf(fp, "  NULL,\n");
+        else fprintf(fp, "  AC_LB_NAME_%d(%s_%s%s),\n", launch_bounds[b], kernel_name_prefix, names->data[i], suffix);
+      }
+      fprintf(fp, "},\n");
+    }
+    fprintf(fp, "};\n#endif\n");
+  }
+  fprintf(fp, "#endif\n");
+}
+//TP: (re)writes AC_KERNEL_TABLES_FILE, with the empty kernels as NULL if skip_empty
+void
+write_kernel_tables(const bool skip_empty)
+{
+  FILE* fp = fopen(AC_KERNEL_TABLES_FILE, "w");
+  if (!fp) fatal("Was not able to open %s\n", AC_KERNEL_TABLES_FILE);
+  fprintf(fp, "#pragma once\n");
+  write_kernel_tables_to(fp, &ac_kernel_table_names, KERNEL_NAME_PREFIX_DEFAULT, false, skip_empty ? acc_kernel_is_empty : NULL);
+  fprintf(fp, "\n");
+  fclose(fp);
+}
+
 static void
 gen_user_kernels(const bool analysis_kernels)
 {
@@ -10290,135 +10476,39 @@ gen_user_kernels(const bool analysis_kernels)
     acc_source_function_set_params(func, default_param_list);
   }
 
-  // Using asprintf which allocates a new string on every call is a little too
-  // costly. At the same time it seems to be the better option than to use
-  // a fixed sized buffer on the stack. It would be faster but could potentially
-  // overflow and the code was generally more difficult to read.
-  char *kernels_arr_impl = NULL;
-  //TP: with AC_CONTIGUOUS_KERNELS_ONLY the default variants are not compiled (see split_user_kernels)
-  //    so there is no kernels[] array, only kernels_contiguous[]
-  my_asprintf(&kernels_arr_impl, "%sstatic const Kernel kernels[] = {\n",
-              analysis_kernels ? "" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
-  for (size_t i = 0; i < num_symbols[current_nest]; ++i) {
-    if (symbol_table[i].tspecifier != KERNEL_STR)
-      continue;
-
-    char *impl_prev = kernels_arr_impl;
-    my_asprintf(&kernels_arr_impl, "%s  %s_%s,\n", impl_prev, kernel_name_prefix, symbol_table[i].identifier);
-    free(impl_prev);
+  if (analysis_kernels)
+  {
+    string_vec names = VEC_INITIALIZER;
+    for (size_t i = 0; i < num_symbols[current_nest]; ++i)
+      if (symbol_table[i].tspecifier == KERNEL_STR) push(&names, symbol_table[i].identifier);
+    char* tables = NULL;
+    size_t tables_size = 0;
+    FILE* fp = open_memstream(&tables, &tables_size);
+    write_kernel_tables_to(fp, &names, kernel_name_prefix, true, NULL);
+    fclose(fp);
+    acc_source_add_declaration(user_kernel_declarations,
+                               ACC_SRC_DECL_UNMANAGED | ACC_SRC_DECL_PUBLIC |
+                                   ACC_SRC_DECL_EPILOGUE,
+                               tables);
+    free(tables);
+    free_str_vec(&names);
   }
-
-  char *impl_prev = kernels_arr_impl;
-  my_asprintf(&kernels_arr_impl, "%s};%s", impl_prev, analysis_kernels ? "" : "\n#endif");
-  free(impl_prev);
-
-  // Contiguous variants: same kernel bodies but take DeviceVertexBufferArrayContiguous,
-  // i.e. the field pointers are passed as a common base + stride.
-  // The definitions are generated by split_user_kernels (ac.y).
-  if (!analysis_kernels) {
-    impl_prev = kernels_arr_impl;
-    my_asprintf(&kernels_arr_impl,
-                "%s\n#if AC_CONTIGUOUS_KERNELS\n"
-                "typedef void (*KernelContiguous)(const int3, const int3, DeviceVertexBufferArrayContiguous vba);\n",
-                impl_prev);
-    free(impl_prev);
-    for (size_t i = 0; i < num_symbols[current_nest]; ++i) {
-      if (symbol_table[i].tspecifier != KERNEL_STR)
-        continue;
-      impl_prev = kernels_arr_impl;
-      my_asprintf(&kernels_arr_impl,
-                  "%svoid __global__ %s_%s" CONTIGUOUS_KERNEL_SUFFIX
-                  "(const int3 start, const int3 end, DeviceVertexBufferArrayContiguous vba);\n",
-                  impl_prev, kernel_name_prefix, symbol_table[i].identifier);
-      free(impl_prev);
-    }
-    impl_prev = kernels_arr_impl;
-    my_asprintf(&kernels_arr_impl, "%sstatic const KernelContiguous kernels_contiguous[] = {\n", impl_prev);
-    free(impl_prev);
-    for (size_t i = 0; i < num_symbols[current_nest]; ++i) {
-      if (symbol_table[i].tspecifier != KERNEL_STR)
-        continue;
-      impl_prev = kernels_arr_impl;
-      my_asprintf(&kernels_arr_impl, "%s  %s_%s" CONTIGUOUS_KERNEL_SUFFIX ",\n",
-                  impl_prev, kernel_name_prefix, symbol_table[i].identifier);
-      free(impl_prev);
-    }
-    impl_prev = kernels_arr_impl;
-    my_asprintf(&kernels_arr_impl, "%s};\n#endif", impl_prev);
-    free(impl_prev);
-
-    //TP: the launch bound variants (see split_user_kernels): kernels_launch_bounded[b][kernel] is the kernel with
-    //    __launch_bounds__(ac_launch_bounds[b]). The one with B == MAX_THREADS_PER_BLOCK is the default kernel.
-    const int launch_bounds[] = AC_LAUNCH_BOUNDS_INITIALIZER;
-    const int num_launch_bounds = sizeof(launch_bounds)/sizeof(launch_bounds[0]);
-    impl_prev = kernels_arr_impl;
-    my_asprintf(&kernels_arr_impl, "%s\n#if AC_LAUNCH_BOUND_VARIANTS\n#define AC_NUM_LAUNCH_BOUND_VARIANTS %d\n"
-                "static const int ac_launch_bounds[AC_NUM_LAUNCH_BOUND_VARIANTS] = {", impl_prev, num_launch_bounds);
-    free(impl_prev);
-    for (int b = 0; b < num_launch_bounds; ++b) {
-      impl_prev = kernels_arr_impl;
-      my_asprintf(&kernels_arr_impl, "%s%d%s", impl_prev, launch_bounds[b], b + 1 < num_launch_bounds ? "," : "};\n");
-      free(impl_prev);
-    }
-    for (int b = 0; b < num_launch_bounds; ++b) {
-      impl_prev = kernels_arr_impl;
-      my_asprintf(&kernels_arr_impl, "%s#if MAX_THREADS_PER_BLOCK == %d\n#define AC_LB_NAME_%d(name) name\n#else\n"
-                  "#define AC_LB_NAME_%d(name) name##" LAUNCH_BOUND_KERNEL_SUFFIX "%d\n#endif\n",
-                  impl_prev, launch_bounds[b], launch_bounds[b], launch_bounds[b], launch_bounds[b]);
-      free(impl_prev);
-    }
-    for (int contiguous = 0; contiguous < 2; ++contiguous) {
-      const char* suffix = contiguous ? CONTIGUOUS_KERNEL_SUFFIX : "";
-      impl_prev = kernels_arr_impl;
-      my_asprintf(&kernels_arr_impl, "%s%s", impl_prev, contiguous ? "#if AC_CONTIGUOUS_KERNELS\n" : "#if !AC_CONTIGUOUS_KERNELS_ONLY\n");
-      free(impl_prev);
-      for (int b = 0; b < num_launch_bounds; ++b) {
-        for (size_t i = 0; i < num_symbols[current_nest]; ++i) {
-          if (symbol_table[i].tspecifier != KERNEL_STR)
-            continue;
-          impl_prev = kernels_arr_impl;
-          my_asprintf(&kernels_arr_impl, "%svoid __global__ AC_LB_NAME_%d(%s_%s%s)(const int3 start, const int3 end, %s vba);\n",
-                      impl_prev, launch_bounds[b], kernel_name_prefix, symbol_table[i].identifier, suffix,
-                      contiguous ? "DeviceVertexBufferArrayContiguous" : "DeviceVertexBufferArray");
-          free(impl_prev);
-        }
-      }
-      impl_prev = kernels_arr_impl;
-      my_asprintf(&kernels_arr_impl, "%sstatic const %s kernels%s_launch_bounded[AC_NUM_LAUNCH_BOUND_VARIANTS][NUM_KERNELS] = {\n",
-                  impl_prev, contiguous ? "KernelContiguous" : "Kernel", suffix);
-      free(impl_prev);
-      for (int b = 0; b < num_launch_bounds; ++b) {
-        impl_prev = kernels_arr_impl;
-        my_asprintf(&kernels_arr_impl, "%s{\n", impl_prev);
-        free(impl_prev);
-        for (size_t i = 0; i < num_symbols[current_nest]; ++i) {
-          if (symbol_table[i].tspecifier != KERNEL_STR)
-            continue;
-          impl_prev = kernels_arr_impl;
-          my_asprintf(&kernels_arr_impl, "%s  AC_LB_NAME_%d(%s_%s%s),\n", impl_prev, launch_bounds[b], kernel_name_prefix, symbol_table[i].identifier, suffix);
-          free(impl_prev);
-        }
-        impl_prev = kernels_arr_impl;
-        my_asprintf(&kernels_arr_impl, "%s},\n", impl_prev);
-        free(impl_prev);
-      }
-      impl_prev = kernels_arr_impl;
-      my_asprintf(&kernels_arr_impl, "%s};\n#endif\n", impl_prev);
-      free(impl_prev);
-    }
-    impl_prev = kernels_arr_impl;
-    my_asprintf(&kernels_arr_impl, "%s#endif\n", impl_prev);
-    free(impl_prev);
+  else
+  {
+    //TP: the tables of the kernel function pointers are in a header of their own since the kernels whose bodies turn out to be empty
+    //    are known only after the last code generation pass: then split_user_kernels rewrites it (see write_kernel_tables).
+    //    Written already here with all kernels since acc compiles code including the declarations in between
+    free_str_vec(&ac_kernel_table_names);
+    for (size_t i = 0; i < num_symbols[current_nest]; ++i)
+      if (symbol_table[i].tspecifier == KERNEL_STR) push(&ac_kernel_table_names, symbol_table[i].identifier);
+    write_kernel_tables(false);
+    acc_source_add_declaration(user_kernel_declarations,
+                               ACC_SRC_DECL_UNMANAGED | ACC_SRC_DECL_PUBLIC |
+                                   ACC_SRC_DECL_EPILOGUE,
+                               "#include \"" AC_KERNEL_TABLES_FILE "\"\n");
   }
-
-  acc_source_add_declaration(user_kernel_declarations,
-                             ACC_SRC_DECL_UNMANAGED | ACC_SRC_DECL_PUBLIC |
-                                 ACC_SRC_DECL_EPILOGUE,
-                             kernels_arr_impl);
 
   acc_source_flush(user_kernel_declarations);
-
-  free(kernels_arr_impl);
   // Astaroth 2.0 backwards compatibility END
 }
 
@@ -15990,6 +16080,8 @@ empty_non_optimized_kernels(ASTNode* node, const param_combinations combinations
 void
 generate(const ASTNode* root_in, FILE* stream, const bool gen_mem_accesses, const bool ELIMINATE_CONDITIONALS, const bool runtime_compilation)
 { 
+  //TP: the empty kernels are those of the last pass, also if it does not generate the kernel bodies
+  reset_empty_kernels();
   set_kernel_prefix(gen_mem_accesses);
   symboltable_reset();
   reset_dfunc_cache = true;

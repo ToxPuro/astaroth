@@ -1152,6 +1152,15 @@ write_kernel_with_needed_constants(FILE* stream, const kernel_constants_info* in
 		if(info->needed[i]) fputs(info->constants[i].text,stream);
 	fprintf(stream, "%.*s\n", (int)(end-rest), rest);
 }
+static bool
+text_has_identifier(const char* start, const char* end, const char* ident)
+{
+	const size_t len = strlen(ident);
+	for(const char* c = start; c + len <= end; ++c)
+		if(!strncmp(c,ident,len) && (c == start || !is_ident_char(c[-1])) && (c + len == end || !is_ident_char(c[len])))
+			return true;
+	return false;
+}
 static void
 free_kernel_constants(kernel_constants_info* info)
 {
@@ -1398,6 +1407,7 @@ split_user_kernels(int num_output_kernel_files)
   if (st.st_size == 0)
   {
     write_no_block_loop_kernel_tables(NULL, 0);
+    write_kernel_tables(true);
     return;
   }
   char *user_kernels_cu = mmap(NULL, st.st_size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
@@ -1408,25 +1418,6 @@ split_user_kernels(int num_output_kernel_files)
   const bool prune_constants = read_kernel_constants(&constants_info);
   if(!prune_constants)
     fprintf(stderr,"AC WARNING: could not parse the constant headers, all constants are included in each kernel\n");
-  for(int file = 0; file < num_output_kernel_files; ++file)
-  {
-    char filename[BUFFER_SIZE] = {0};
-    snprintf(filename,BUFFER_SIZE,"kernel_%d.cu",file % num_output_kernel_files);
-    FILE *stream = fdopen(
-      openat(
-        dirfd(ac_kernels_dir),
-        filename,
-        O_WRONLY | O_CREAT | O_TRUNC ,
-        S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH
-      ),
-      "w"
-    );
-    assert(stream != NULL);
-    fprintf(stream, "#include \"user_kernel.h\"\n");
-    write_kernel_variant_options_check(stream);
-    fprintf(stream, "\n");
-    fclose(stream);
-  }
   //TP: assign the kernels to the files by their size (largest first to the currently smallest file) instead of round-robin.
   //    The files are compiled in parallel, so the largest file determines the compilation time,
   //    and round-robin could e.g. put the two largest kernels in the same file.
@@ -1438,6 +1429,20 @@ split_user_kernels(int num_output_kernel_files)
     kernel_starts[num_kernels_found++] = k;
   }
   if (num_kernels_found) kernel_starts[num_kernels_found] = kernel_starts[num_kernels_found-1] + strlen(kernel_starts[num_kernels_found-1]);
+  //TP: the kernels with empty bodies are not written at all, their entries in the kernel tables are NULL (see write_kernel_tables)
+  bool* kernel_is_skipped = calloc(num_kernels_found + 1, sizeof(bool));
+  int num_skipped = 0;
+  for (int k = 0; k < num_kernels_found; ++k) {
+    const char* name = kernel_starts[k] + strlen(KERNEL_PREFIX);
+    const char* paren = strchr(name, '(');
+    const size_t prefix_len = strlen(KERNEL_NAME_PREFIX_DEFAULT "_");
+    if (!paren || strncmp(name, KERNEL_NAME_PREFIX_DEFAULT "_", prefix_len)) continue;
+    char* dsl_name = strndup(name + prefix_len, paren - name - prefix_len);
+    kernel_is_skipped[k] = acc_kernel_is_empty(dsl_name);
+    num_skipped += kernel_is_skipped[k];
+    free(dsl_name);
+  }
+  if (num_skipped) printf("Not generating %d empty kernels\n", num_skipped);
   int* file_of_kernel = malloc(sizeof(int) * (num_kernels_found + 1));
   int* kernels_by_size = malloc(sizeof(int) * (num_kernels_found + 1));
   size_t* file_size = calloc(num_output_kernel_files, sizeof(size_t));
@@ -1453,15 +1458,44 @@ split_user_kernels(int num_output_kernel_files)
   }
   for (int i = 0; i < num_kernels_found; ++i) {
     const int k = kernels_by_size[i];
+    if (kernel_is_skipped[k]) continue;
     int smallest = 0;
     for (int file = 1; file < num_output_kernel_files; ++file)
       if (file_size[file] < file_size[smallest]) smallest = file;
     file_of_kernel[k] = smallest;
     file_size[smallest] += kernel_starts[k+1] - kernel_starts[k];
   }
+  //TP: random.cuh includes curand_kernel.h/hiprand_kernel.h (or <random> in the CPU build), one of the heaviest headers to parse,
+  //    so it is included only in the files with a kernel that calls rand_uniform (a macro defined there)
+  bool* file_needs_random = calloc(num_output_kernel_files, sizeof(bool));
+  for (int k = 0; k < num_kernels_found; ++k)
+    if (!kernel_is_skipped[k] && text_has_identifier(kernel_starts[k], kernel_starts[k+1], "rand_uniform")) file_needs_random[file_of_kernel[k]] = true;
+  for(int file = 0; file < num_output_kernel_files; ++file)
+  {
+    char filename[BUFFER_SIZE] = {0};
+    snprintf(filename,BUFFER_SIZE,"kernel_%d.cu",file % num_output_kernel_files);
+    FILE *stream = fdopen(
+      openat(
+        dirfd(ac_kernels_dir),
+        filename,
+        O_WRONLY | O_CREAT | O_TRUNC ,
+        S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH
+      ),
+      "w"
+    );
+    assert(stream != NULL);
+    //TP: before user_kernel.h since that defines function-like macros (e.g. size) that would break the standard library headers
+    if (file_needs_random[file]) fprintf(stream, "#include \"random.cuh\"\n");
+    fprintf(stream, "#include \"user_kernel.h\"\n");
+    write_kernel_variant_options_check(stream);
+    fprintf(stream, "\n");
+    fclose(stream);
+  }
+  free(file_needs_random);
   char** block_loop_kernels = NULL;
   int num_block_loop_kernels = 0;
   for (int k = 0; k < num_kernels_found; ++k) {
+    if (kernel_is_skipped[k]) continue;
     char filename[BUFFER_SIZE] = {0};
     snprintf(filename,BUFFER_SIZE,"kernel_%d.cu",file_of_kernel[k]);
 
@@ -1505,6 +1539,8 @@ split_user_kernels(int num_output_kernel_files)
     fclose(stream);
   }
   write_no_block_loop_kernel_tables((const char**)block_loop_kernels, num_block_loop_kernels);
+  write_kernel_tables(true);
+  free(kernel_is_skipped);
   for (int i = 0; i < num_block_loop_kernels; ++i) free(block_loop_kernels[i]);
   free(block_loop_kernels);
   free(kernel_starts);
