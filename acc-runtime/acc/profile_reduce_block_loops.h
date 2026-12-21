@@ -1,7 +1,7 @@
 #pragma once
 //TP: the loop order of the thread block loops of kernels reducing profiles (see gen_kernel_block_loops in stencilgen.c)
 //    Shared by stencilgen and the runtime, since the runtime has to know which block factors the generated kernels can handle
-//    Needs prof_types (profiles_info.h), profile_remappings and NUM_PROFILES (builtin_enums.h) and reduced_profiles (stencil_accesses.h)
+//    Needs prof_types (profiles_info.h), NUM_PROFILES (builtin_enums.h) and reduced_profiles (stencil_accesses.h)
 
 //TP: profiles that keep z and sum over y
 static inline bool
@@ -20,7 +20,7 @@ num_reduced_profiles_keeping(const int curr_kernel, bool (*keeps)(const AcProfil
 {
 	int res = 0;
 	for(int i = 0; i < NUM_PROFILES; ++i)
-		res += reduced_profiles[curr_kernel][profile_remappings[i]] && keeps(prof_types[i]);
+		res += reduced_profiles[curr_kernel][i] && keeps(prof_types[i]);
 	return res;
 }
 //TP: the profiles keeping the coordinate of the outer of the y and z block loops accumulate into a scalar,
@@ -55,7 +55,7 @@ x_inner_block_loops_outer_axis(const int curr_kernel)
 	bool only_y  = true;
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
-		if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
+		if(!reduced_profiles[curr_kernel][i]) continue;
 		reduces = true;
 		only_z &= prof_types[i] == PROFILE_Z;
 		only_y &= prof_types[i] == PROFILE_Y;

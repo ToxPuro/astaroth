@@ -239,7 +239,7 @@ get_num_reduced_profiles(const AcProfileType prof_type, const int kernel)
 {
 	int res = 0;
     	for(int i = 0; i < NUM_PROFILES; ++i)
-	    res += (reduced_profiles[kernel][profile_remappings[i]] && prof_types[i] == prof_type);
+	    res += (reduced_profiles[kernel][i] && prof_types[i] == prof_type);
 	return res;
 }
 
@@ -468,7 +468,7 @@ gen_x_inner_block_loops(const int curr_kernel, const char outer_axis)
 	printf("for(int current_block_idx_%c = 0; current_block_idx_%c < AC_INTERNAL_block_loop_end_%c; ++current_block_idx_%c) {",outer_axis,outer_axis,outer_axis,outer_axis);
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
-		if(!reduced_profiles[curr_kernel][profile_remappings[i]] || prof_types[i] != type) continue;
+		if(!reduced_profiles[curr_kernel][i] || prof_types[i] != type) continue;
 		printf("AcReal %s_reduce_output{0.0};",profile_names[i]);
 	}
 	printf("[[maybe_unused]] const auto AC_INTERNAL_after_inner_block_loops = [&](){");
@@ -491,7 +491,7 @@ gen_x_inner_block_loops(const int curr_kernel, const char outer_axis)
 	printf("if(AC_INTERNAL_slot_in_domain) {");
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
-		if(!reduced_profiles[curr_kernel][profile_remappings[i]] || prof_types[i] != type) continue;
+		if(!reduced_profiles[curr_kernel][i] || prof_types[i] != type) continue;
 		printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(%s)][start.x - NGHOST + AC_INTERNAL_slot_pos.x + %s] = %s_reduce_output;",
 				profile_names[i],scratchpad_idx_rest,profile_names[i]);
 	}
@@ -507,7 +507,7 @@ gen_x_inner_block_loops(const int curr_kernel, const char outer_axis)
 	printf("AC_INTERNAL_all_threads_active = true;");
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
-		if(!reduced_profiles[curr_kernel][profile_remappings[i]] || prof_types[i] != type) continue;
+		if(!reduced_profiles[curr_kernel][i] || prof_types[i] != type) continue;
 		printf("{");
 		printf("const AcReal reduce_res = warp_reduce_sum_real(%s_reduce_output);",profile_names[i]);
 		printf("if(lane_id == warp_leader_id && AC_INTERNAL_slot_in_domain) d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(%s)][(start.x - VAL(AC_nmin).x + AC_INTERNAL_slot_pos.x)/warp_size + %s] = reduce_res;",
@@ -746,7 +746,7 @@ gen_kernel_block_loops(const int curr_kernel)
 	{
 		for(int i = 0; i < NUM_PROFILES; ++i)
 		{
-			if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
+			if(!reduced_profiles[curr_kernel][i]) continue;
 			if(prof_types[i] == PROFILE_X)
 				printf("AcReal %s_reduce_output = 0.0;",profile_names[i]);
 		}
@@ -754,7 +754,7 @@ gen_kernel_block_loops(const int curr_kernel)
 
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
-		if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
+		if(!reduced_profiles[curr_kernel][i]) continue;
 		if(!z_before && (prof_types[i] == PROFILE_XZ || prof_types[i] == PROFILE_ZX || prof_types[i] == PROFILE_Z))
 			printf("AcReal %s_reduce_output[AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR]{};",profile_names[i]);
 		if(z_before && (prof_types[i] == PROFILE_XY || prof_types[i] == PROFILE_YX || prof_types[i] == PROFILE_Y))
@@ -768,7 +768,7 @@ gen_kernel_block_loops(const int curr_kernel)
 
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
-		if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
+		if(!reduced_profiles[curr_kernel][i]) continue;
 		if(z_before && (prof_types[i] == PROFILE_XZ || prof_types[i] == PROFILE_ZX || prof_types[i] == PROFILE_Z))
 			printf("AcReal %s_reduce_output{0.0};",profile_names[i]);
 		if(!z_before && (prof_types[i] == PROFILE_XY || prof_types[i] == PROFILE_YX || prof_types[i] == PROFILE_Y))
@@ -848,13 +848,6 @@ is_x_raytrace_kernel(const int curr_kernel)
 	return n_dir == 1 && accesses_x_ray(curr_kernel);
 }
 
-static int
-get_original_index(const int* mappings, const int field)
-{
-	for(int i = 0; i < NUM_ALL_FIELDS; ++i)
-		if (mappings[i] == field) return i;
-	return -1;
-}
 bool
 field_ray_accessed(const int curr_kernel,const int field)
 {
@@ -919,7 +912,7 @@ gen_raytracing_prefix(const int curr_kernel)
     	{
     	   if(field_needs_shmem(curr_kernel,field))
     	   {
-    	        printf("const int f%s_ray_index = dir_index*%d;",field_names[get_original_index(field_remappings,field)],field_counter);
+    	        printf("const int f%s_ray_index = dir_index*%d;",field_names[field],field_counter);
 		field_counter++;
     	   }
     	}
@@ -1063,7 +1056,7 @@ gen_profile_funcs(const int kernel)
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_X) continue;
+    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_X) continue;
     	 	    printf("case %s: { ",profile_names[i]);
     	        	printf("%s_reduce_output += val;",profile_names[i]);
     	    	printf("if(current_block_idx_y == last_block_idx_y && current_block_idx_z == last_block_idx_z) d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.x + VAL(AC_mlocal).x*(start.y - NGHOST + profileReduceOutputVertexIdx.y + vba.reduction_tile.y*(start.z - NGHOST + profileReduceOutputVertexIdx.z))] = %s_reduce_output;",profile_names[i]);
@@ -1092,7 +1085,7 @@ gen_profile_funcs(const int kernel)
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_Y) continue;
+    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_Y) continue;
     	 	printf("case %s: { %s_reduce_output += val; break;}",profile_names[i],profile_names[i]);
     	}
     	printf("default: {}");
@@ -1109,7 +1102,7 @@ gen_profile_funcs(const int kernel)
     	    	    z_block_loop_before_y(kernel) ? "[current_block_idx_y]"
     	    	    				  : ""
     	    					  ;
-    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_Y) continue;
+    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_Y) continue;
     	 	    printf("case %s: { ",profile_names[i]);
     	        	printf("%s_reduce_output%s += val;",profile_names[i],access);
     	    	printf("if(current_block_idx_z == last_block_idx_z) {"); 
@@ -1147,7 +1140,7 @@ gen_profile_funcs(const int kernel)
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_Z) continue;
+    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_Z) continue;
     	 	printf("case %s: { %s_reduce_output += val; break;}",profile_names[i],profile_names[i]);
     	}
     	printf("default: {}");
@@ -1160,7 +1153,7 @@ gen_profile_funcs(const int kernel)
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_Z) continue;
+    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_Z) continue;
     	        const char* access = 
     	    	    z_block_loop_before_y(kernel) ? ""
     	    	    				  : "[current_block_idx_z]"
@@ -1201,7 +1194,7 @@ gen_profile_funcs(const int kernel)
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_XY) continue;
+    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_XY) continue;
     	        const char* access = 
     	    	    z_block_loop_before_y(kernel) ? "[current_block_idx_y]"
     	    	    				  : ""
@@ -1237,7 +1230,7 @@ gen_profile_funcs(const int kernel)
     	    	    z_block_loop_before_y(kernel) ? "[current_block_idx_y]"
     	    	    				  : ""
     	    					  ;
-    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_YX) continue;
+    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_YX) continue;
     	 	    printf("case %s: { ",profile_names[i]);
     	        	printf("%s_reduce_output%s += val;",profile_names[i],access);
     	    	printf("if(current_block_idx_z == last_block_idx_z) d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.x + VAL(AC_mlocal).x*(vertexIdx.y + VAL(AC_mlocal).y*(start.z - NGHOST + profileReduceOutputVertexIdx.z))] = %s_reduce_output%s;",profile_names[i],access);
@@ -1265,7 +1258,7 @@ gen_profile_funcs(const int kernel)
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
     	{
-    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_XZ) continue;
+    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_XZ) continue;
     	        const char* access = 
     	    	    z_block_loop_before_y(kernel) ? ""
     	    	    				  : "[current_block_idx_z]"
@@ -1301,7 +1294,7 @@ gen_profile_funcs(const int kernel)
     	    	    z_block_loop_before_y(kernel) ? ""
     	    	    				  : "[current_block_idx_z]"
     	    					  ;
-    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_ZX) continue;
+    	        if(!reduced_profiles[kernel][i] || prof_types[i] != PROFILE_ZX) continue;
     	 	    printf("case %s: { ",profile_names[i]);
     	        	printf("%s_reduce_output%s += val;",profile_names[i],access);
     	    	printf("if(current_block_idx_y == last_block_idx_y) d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.x + VAL(AC_mlocal).x*(start.y - NGHOST + profileReduceOutputVertexIdx.y + vba.reduction_tile.y*vertexIdx.z)] = %s_reduce_output%s;",profile_names[i],access);
@@ -1421,7 +1414,7 @@ gen_kernel_write_funcs(const int curr_kernel)
     {
     	for(int field = 0; field < NUM_FIELDS; ++field)
     	{
-    		if(!stencils_accessed[curr_kernel][field_remappings[field]][0]) continue;
+    		if(!stencils_accessed[curr_kernel][field][0]) continue;
 		if(vtxbuf_has_variable_dims[field] || vtxbuf_precision[field] != AC_REAL_PRECISION)
 		{
     			printf("case %s: { return (AcReal)AC_READ_ONLY_LOAD(((%s)vba.in[handle])[DEVICE_VARIABLE_VTXBUF_IDX(x,y,z,VAL(%s))]); break;}"
@@ -1434,7 +1427,7 @@ gen_kernel_write_funcs(const int curr_kernel)
     {
     	for(int field = 0; field < NUM_FIELDS; ++field)
     	{
-    		if(!stencils_accessed[curr_kernel][field_remappings[field]][0]) continue;
+    		if(!stencils_accessed[curr_kernel][field][0]) continue;
     		if(vtxbuf_has_variable_dims[field] || vtxbuf_precision[field] != AC_REAL_PRECISION)
 		{
     			printf("case %s: { return (AcReal)((%s)vba.in[handle])[DEVICE_VARIABLE_VTXBUF_IDX(x,y,z,VAL(%s))]; break;}"
@@ -1552,20 +1545,18 @@ gen_kernel_write_funcs(const int curr_kernel)
     }
     if(has_buffered_writes(kernel_names[curr_kernel]))
     {
-  	    for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+  	    for (int field = 0; field < NUM_ALL_FIELDS; ++field)
   	    {
-      	      if ((stencils_accessed[curr_kernel][original_field][0] & AC_STENCIL_CALL)) continue;
-  	      if(!write_called[curr_kernel][original_field]) continue;
+      	      if ((stencils_accessed[curr_kernel][field][0] & AC_STENCIL_CALL)) continue;
+  	      if(!write_called[curr_kernel][field]) continue;
 	      //TP: field is buffered written but not read, for now simply set value to 0
-  	      const int field = get_original_index(field_remappings,original_field);
 	      printf("AcReal f%s_svalue_stencil = 0.0;",field_names[field]);
 	    }
 	    printf("const auto write_base __attribute__((unused)) = [&](const Field& handle, const AcReal& value) {");
             printf("switch (handle) {");
-  	    for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+  	    for (int field = 0; field < NUM_ALL_FIELDS; ++field)
   	    {
-  	      if(!write_called[curr_kernel][original_field]) continue;
-  	      const int field = get_original_index(field_remappings,original_field);
+  	      if(!write_called[curr_kernel][field]) continue;
       	      printf("case %s: { f%s_svalue_stencil = value; break;}", field_names[field], field_names[field]);
   	    }
       	    printf("default: { break;}");
@@ -1578,10 +1569,9 @@ gen_kernel_write_funcs(const int curr_kernel)
     {
     	printf("const auto write_base __attribute__((unused)) = [&](const Field& handle, const AcReal& value) {");
 	printf("switch (handle) {");
-	for(int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+	for(int field = 0; field < NUM_ALL_FIELDS; ++field)
 	{
-		if(!write_called[curr_kernel][original_field]) continue;
-  	      	const int field = get_original_index(field_remappings,original_field);
+		if(!write_called[curr_kernel][field]) continue;
 		if(vtxbuf_precision[field] != AC_REAL_PRECISION || vtxbuf_has_variable_dims[field] || is_x_raytrace_kernel(curr_kernel) || (accesses_z_ray(curr_kernel) && SHARED_MEM_Z_RAYS))
 		{
 			printf("case %s: {",field_names[field]);
@@ -1617,10 +1607,9 @@ gen_kernel_write_funcs(const int curr_kernel)
 
     	printf("const auto write_at_point __attribute__((unused)) = [&](const Field& handle, const AcReal& value, const int& x, const int& y, const int& z) {");
 	printf("switch (handle) {");
-	for(int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+	for(int field = 0; field < NUM_ALL_FIELDS; ++field)
 	{
-		if(!write_called[curr_kernel][original_field]) continue;
-  	      	const int field = get_original_index(field_remappings,original_field);
+		if(!write_called[curr_kernel][field]) continue;
 		if((vtxbuf_has_variable_dims[field]
 		 || vtxbuf_precision[field] != AC_REAL_PRECISION)
 		  )
@@ -1728,9 +1717,8 @@ populate_shared_mem_for_z_rays(const int curr_kernel)
 		printf("const int tid_index = threadIdx.x + threadIdx.y*blockDim.x;");
         	for(int field = 0; field < NUM_ALL_FIELDS; ++field)
         	{
-                  const int original_field = get_original_index(field_remappings,field);
 	          if(!field_needs_input_shmem(curr_kernel,field)) continue;
-		  printf("shared_mem_for_rays[tid_index + shared_mem_z_stride*z_block + f%s_ray_index] = shared_mem_for_rays[tid_index + shared_mem_z_stride*(z_block+VAL(AC_z_ray_shared_mem_block_size)) + f%s_ray_index];", field_names[original_field],field_names[original_field]);
+		  printf("shared_mem_for_rays[tid_index + shared_mem_z_stride*z_block + f%s_ray_index] = shared_mem_for_rays[tid_index + shared_mem_z_stride*(z_block+VAL(AC_z_ray_shared_mem_block_size)) + f%s_ray_index];", field_names[field],field_names[field]);
         	}
 		printf("}");
 	}
@@ -1744,17 +1732,16 @@ populate_shared_mem_for_z_rays(const int curr_kernel)
 			printf("const int tid_index = threadIdx.x + threadIdx.y*blockDim.x;");
         		for(int field = 0; field < NUM_ALL_FIELDS; ++field)
         		{
-        		  const int original_field = get_original_index(field_remappings,field);
 			  if(!field_needs_input_shmem(curr_kernel,field)) continue;
-			  printf("shared_mem_for_rays[tid_index + shared_mem_z_stride*z_block + f%s_ray_index] = ",field_names[original_field]);
+			  printf("shared_mem_for_rays[tid_index + shared_mem_z_stride*z_block + f%s_ray_index] = ",field_names[field]);
         		  printf("(AcReal)((%s)vba.in[%s])"
         		         "[DEVICE_VARIABLE_VTXBUF_IDX(vertexIdx.x,vertexIdx.y, "
         		         "vertexIdx.z%s (z_block-1), "
 			         "VAL(%s))]",
-				 get_ptr_type(original_field),
-        		         field_names[original_field],
+				 get_ptr_type(field),
+        		         field_names[field],
 			         forward_ray ? "+" : "-",
-        		         vtxbuf_dims_str[original_field]
+        		         vtxbuf_dims_str[field]
         		         );
         		  printf(";");
         		}
@@ -1766,16 +1753,15 @@ populate_shared_mem_for_z_rays(const int curr_kernel)
 			printf("const int tid_index = threadIdx.x + threadIdx.y*blockDim.x;");
         		for(int field = 0; field < NUM_ALL_FIELDS; ++field)
         		{
-        		  const int original_field = get_original_index(field_remappings,field);
 			  if(!field_needs_input_shmem(curr_kernel,field)) continue;
-			  printf("shared_mem_for_rays[tid_index + shared_mem_z_stride*z_block + f%s_ray_index] = ",field_names[original_field]);
+			  printf("shared_mem_for_rays[tid_index + shared_mem_z_stride*z_block + f%s_ray_index] = ",field_names[field]);
         		  printf("(AcReal)((%s)vba.in[%s])"
         		         "[DEVICE_VARIABLE_VTXBUF_IDX(vertexIdx.x,vertexIdx.y, "
         		         "vertexIdx.z %s (z_block - 1),VAL(%s))]",
-				 get_ptr_type(original_field),
-        		         field_names[original_field],
+				 get_ptr_type(field),
+        		         field_names[field],
 			         forward_ray ? "+" : "-",
-        		         vtxbuf_dims_str[original_field]
+        		         vtxbuf_dims_str[field]
         		         );
         		  printf(";");
         		}
@@ -1806,12 +1792,11 @@ populate_shared_mem_for_x_rays(const int curr_kernel)
         	{
 		  if(write_called[curr_kernel][field])
 		  {
-			const int original_field = get_original_index(field_remappings,field);
 			printf("((%s)vba.out[%s])[DEVICE_VTXBUF_IDX(vertexIdx.x %s (x_block-VAL(AC_x_ray_shared_mem_block_size)),y_index,vertexIdx.z)] = shared_mem_for_rays[tid_index + shared_mem_x_stride*(x_block+1) + f%s_ray_index];"
-			,get_ptr_type(original_field)
-			,field_names[original_field]
+			,get_ptr_type(field)
+			,field_names[field]
 			,x_ray ? "+" : "-"
-			,field_names[original_field]);
+			,field_names[field]);
 		  }
 		}
 		printf("}");
@@ -1827,8 +1812,7 @@ populate_shared_mem_for_x_rays(const int curr_kernel)
         		for(int field = 0; field < NUM_ALL_FIELDS; ++field)
         		{
 			  if(!field_needs_input_shmem(curr_kernel,field)) continue;
-        		  const int original_field = get_original_index(field_remappings,field);
-			  printf("shared_mem_for_rays[tid_index + shared_mem_x_stride*x_block + f%s_ray_index] = shared_mem_for_rays[tid_index + shared_mem_x_stride*(x_block+VAL(AC_x_ray_shared_mem_block_size)) + f%s_ray_index];", field_names[original_field],field_names[original_field]);
+			  printf("shared_mem_for_rays[tid_index + shared_mem_x_stride*x_block + f%s_ray_index] = shared_mem_for_rays[tid_index + shared_mem_x_stride*(x_block+VAL(AC_x_ray_shared_mem_block_size)) + f%s_ray_index];", field_names[field],field_names[field]);
         		}
 			printf("}");
 		}
@@ -1843,15 +1827,14 @@ populate_shared_mem_for_x_rays(const int curr_kernel)
         		for(int field = 0; field < NUM_ALL_FIELDS; ++field)
         		{
 			  if(!field_needs_input_shmem(curr_kernel,field)) continue;
-        		  const int original_field = get_original_index(field_remappings,field);
-			  printf("shared_mem_for_rays[tid_index + shared_mem_x_stride*x_block + f%s_ray_index] = ",field_names[original_field]);
+			  printf("shared_mem_for_rays[tid_index + shared_mem_x_stride*x_block + f%s_ray_index] = ",field_names[field]);
         		  printf("(AcReal)((%s)vba.in[%s])"
         		         "[DEVICE_VARIABLE_VTXBUF_IDX(vertexIdx.x %s (x_block-1),vertexIdx.y, "
         		         "vertexIdx.z,VAL(%s))]",
-				 get_ptr_type(original_field),
-        		         field_names[original_field],
+				 get_ptr_type(field),
+        		         field_names[field],
 			         x_ray ? "+" : "-",
-        		         vtxbuf_dims_str[original_field]
+        		         vtxbuf_dims_str[field]
         		         );
         		  printf(";");
         		}
@@ -1866,15 +1849,14 @@ populate_shared_mem_for_x_rays(const int curr_kernel)
         		for(int field = 0; field < NUM_ALL_FIELDS; ++field)
         		{
 			  if(!field_needs_input_shmem(curr_kernel,field)) continue;
-        		  const int original_field = get_original_index(field_remappings,field);
-			  printf("shared_mem_for_rays[tid_index + shared_mem_x_stride*x_block + f%s_ray_index] = ",field_names[original_field]);
+			  printf("shared_mem_for_rays[tid_index + shared_mem_x_stride*x_block + f%s_ray_index] = ",field_names[field]);
         		  printf("(AcReal)((%s)vba.in[%s])"
         		         "[DEVICE_VARIABLE_VTXBUF_IDX(vertexIdx.x %s (x_block-1),y_index, "
         		         "vertexIdx.z,VAL(%s))]",
-				 get_ptr_type(original_field),
-        		         field_names[original_field],
+				 get_ptr_type(field),
+        		         field_names[field],
 			         x_ray ? "+" : "-",
-        		         vtxbuf_dims_str[original_field]
+        		         vtxbuf_dims_str[field]
         		         );
         		  printf(";");
         		}
@@ -2203,7 +2185,8 @@ gen_return_if_oob(const int curr_kernel)
        printf("if(out_of_bounds) %s;",is_coop_raytracing_kernel(curr_kernel) || kernel_has_block_loops(curr_kernel) ? "continue" : "return");
        printf("{\n");
   // Enable excluding some internal domain
-  printf("\n#if defined(AC_ENABLE_EXCLUDE_INNER)\n");
+  //TP: AC_ENABLE_EXCLUDE_INNER comes from a DSL hostdefine (user_defines.h, included above), so it is decided here and not in each generated kernel
+#if defined(AC_ENABLE_EXCLUDE_INNER)
   printf("if (DCONST(AC_exclude_inner)) {");
   // printf("const int nix_min = (DCONST(AC_nx_min) + (STENCIL_WIDTH-1)/2);");
   // printf("const int nix_max = (DCONST(AC_nx_max) - (STENCIL_WIDTH-1)/2);");
@@ -2221,7 +2204,7 @@ gen_return_if_oob(const int curr_kernel)
   printf("    vertexIdx.y >= niy_min && vertexIdx.y < niy_max && ");
   printf("    vertexIdx.z >= niz_min && vertexIdx.z < niz_max) { return; }");
   printf("}");
-  printf("\n#endif\n");
+#endif
 }
 
 static void
@@ -2250,22 +2233,20 @@ prefetch_output_elements_and_gen_prev_function(const bool gen_mem_accesses, cons
   	printf("const auto previous_base __attribute__((unused)) = [&](const Field& field) {(void)field; return (AcReal)NAN;};");
 	return;
   }
-  for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+  for (int field = 0; field < NUM_ALL_FIELDS; ++field)
   {
-    if(previous_accessed[cur_kernel][original_field] && !(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL))
+    if(previous_accessed[cur_kernel][field] && !(previous_accessed[cur_kernel][field] & AC_PREVIOUS_DYNAMIC_CALL))
     {
-      const int field = get_original_index(field_remappings,original_field);
       printf("const auto f%s_prev = (AcReal)((%s)vba.out[%s])[idx];", field_names[field], get_ptr_type(field), field_names[field]);
     }
   }
 
   printf("const auto previous_base __attribute__((unused)) = [&](const Field& field)"
          "{ switch (field) {");
-  for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+  for (int field = 0; field < NUM_ALL_FIELDS; ++field)
   {
-    if(previous_accessed[cur_kernel][original_field] && !(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL))
+    if(previous_accessed[cur_kernel][field] && !(previous_accessed[cur_kernel][field] & AC_PREVIOUS_DYNAMIC_CALL))
     {
-      const int field = get_original_index(field_remappings,original_field);
       printf("case %s: { return f%s_prev; }", field_names[field], field_names[field]);
     }
   }
@@ -2274,13 +2255,13 @@ prefetch_output_elements_and_gen_prev_function(const bool gen_mem_accesses, cons
   const char* default_ptr_type = NULL;
   {
     int best = 0;
-    for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+    for (int field = 0; field < NUM_ALL_FIELDS; ++field)
     {
-      if(!(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL)) continue;
-      const char* type = get_ptr_type(get_original_index(field_remappings,original_field));
+      if(!(previous_accessed[cur_kernel][field] & AC_PREVIOUS_DYNAMIC_CALL)) continue;
+      const char* type = get_ptr_type(field);
       int count = 0;
       for (int other = 0; other < NUM_ALL_FIELDS; ++other)
-        if((previous_accessed[cur_kernel][other] & AC_PREVIOUS_DYNAMIC_CALL) && !strcmp(type,get_ptr_type(get_original_index(field_remappings,other)))) ++count;
+        if((previous_accessed[cur_kernel][other] & AC_PREVIOUS_DYNAMIC_CALL) && !strcmp(type,get_ptr_type(other))) ++count;
       if(count > best) { best = count; default_ptr_type = type; }
     }
   }
@@ -2290,10 +2271,9 @@ prefetch_output_elements_and_gen_prev_function(const bool gen_mem_accesses, cons
     {
       if(default_ptr_type && !strcmp(types[t],default_ptr_type)) continue;
       bool any = false;
-      for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+      for (int field = 0; field < NUM_ALL_FIELDS; ++field)
       {
-        if(!(previous_accessed[cur_kernel][original_field] & AC_PREVIOUS_DYNAMIC_CALL)) continue;
-        const int field = get_original_index(field_remappings,original_field);
+        if(!(previous_accessed[cur_kernel][field] & AC_PREVIOUS_DYNAMIC_CALL)) continue;
         if(strcmp(get_ptr_type(field),types[t])) continue;
         printf("case %s:", field_names[field]);
         any = true;
@@ -2540,7 +2520,7 @@ kernel_calls_pair_stencils(const int curr_kernel)
 */
 typedef struct {
   int stencil;
-  int field_a; // Indices of stencils_accessed, i.e. need get_original_index for the names
+  int field_a; // Field enum indices (like the indices of stencils_accessed)
   int field_b;
 } PairStencilCall;
 
@@ -2580,8 +2560,8 @@ gen_pair_stencil_functions(const int curr_kernel)
            stencil_names[stencil]);
     for (size_t i = 0; i < calls.size; ++i) {
       if (calls.data[i].stencil != stencil) continue;
-      const int field_a = get_original_index(field_remappings,calls.data[i].field_a);
-      const int field_b = get_original_index(field_remappings,calls.data[i].field_b);
+      const int field_a = calls.data[i].field_a;
+      const int field_b = calls.data[i].field_b;
       if (field_a == field_b)
         printf("if (field_a == %s && field_b == %s) return f%s_f%s_s%s;",
                field_names[field_a], field_names[field_b],
@@ -2600,14 +2580,14 @@ gen_pair_stencil_functions(const int curr_kernel)
 void printf_stencil_point(const int stencil, const int depth, const int height, const int width);
 //TP: the same sum over the stencil points as the preloads in gen_kernel_body but read through a pointer of its own.
 //    The field is the runtime argument of the stencil function (vba.in[field] works for both the default and the
-//    contiguous variants), so one body serves all on-demand fields sharing the pointer type and dimensions of original_field
+//    contiguous variants), so one body serves all on-demand fields sharing the pointer type and dimensions of field
 static void
-printf_on_demand_stencil(const int curr_kernel, const int original_field, const int stencil)
+printf_on_demand_stencil(const int curr_kernel, const int field, const int stencil)
 {
   (void)curr_kernel;
   printf("const %s const ac_on_demand_ptr = ((const %s)vba.in[field])"
          " + DEVICE_VARIABLE_VTXBUF_IDX(vertexIdx.x,vertexIdx.y,vertexIdx.z,VAL(%s));",
-         get_ptr_type(original_field), get_ptr_type(original_field), vtxbuf_dims_str[original_field]);
+         get_ptr_type(field), get_ptr_type(field), vtxbuf_dims_str[field]);
   bool initialized = false;
   for (int depth = 0; depth < STENCIL_DEPTH; ++depth) {
     for (int height = 0; height < STENCIL_HEIGHT; ++height) {
@@ -2619,7 +2599,7 @@ printf_on_demand_stencil(const int curr_kernel, const int original_field, const 
         printf("%s((AcReal)AC_READ_ONLY_LOAD(ac_on_demand_ptr[DEVICE_VARIABLE_VTXBUF_IDX((%d),(%d),(%d),VAL(%s))]))%s;",
                stencil_unary_ops[stencil],
                -STENCIL_ORDER / 2 + width, -STENCIL_ORDER / 2 + height, -STENCIL_ORDER / 2 + depth,
-               vtxbuf_dims_str[original_field], initialized ? ")" : "");
+               vtxbuf_dims_str[field], initialized ? ")" : "");
         initialized = true;
       }
     }
@@ -2643,12 +2623,11 @@ gen_stencil_functions(const int curr_kernel)
     printf("const auto %s __attribute__((unused)) = [&](const auto& field){",
            stencil_names[stencil]);
     printf("switch (field) {");
-    for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+    for (int field = 0; field < NUM_ALL_FIELDS; ++field)
     {
-      if (stencil_computed_on_demand(curr_kernel,original_field,stencil)) continue;
-      if ((stencils_accessed[curr_kernel][original_field][stencil] & AC_STENCIL_CALL))
+      if (stencil_computed_on_demand(curr_kernel,field,stencil)) continue;
+      if ((stencils_accessed[curr_kernel][field][stencil] & AC_STENCIL_CALL))
       {
-        const int field = get_original_index(field_remappings,original_field);
         printf("case %s: return f%s_s%s;", field_names[field], field_names[field], stencil_names[stencil]);
       }
     }
@@ -2658,40 +2637,39 @@ gen_stencil_functions(const int curr_kernel)
     int* on_demand_class = (int*)malloc(NUM_ALL_FIELDS*sizeof(int));
     int* class_size      = (int*)calloc(NUM_ALL_FIELDS, sizeof(int));
     int default_class    = -1;
-    for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+    for (int field = 0; field < NUM_ALL_FIELDS; ++field)
     {
-      on_demand_class[original_field] = -1;
-      if (!stencil_computed_on_demand(curr_kernel,original_field,stencil)) continue;
-      const int field = get_original_index(field_remappings,original_field);
-      on_demand_class[original_field] = original_field;
-      for (int other = 0; other < original_field; ++other)
+      on_demand_class[field] = -1;
+      if (!stencil_computed_on_demand(curr_kernel,field,stencil)) continue;
+      on_demand_class[field] = field;
+      for (int other = 0; other < field; ++other)
       {
         if (on_demand_class[other] != other) continue;
-        const int other_field = get_original_index(field_remappings,other);
+        const int other_field = other;
         if (!strcmp(get_ptr_type(other_field), get_ptr_type(field)) && !strcmp(vtxbuf_dims_str[other_field], vtxbuf_dims_str[field]))
         {
-          on_demand_class[original_field] = other;
+          on_demand_class[field] = other;
           break;
         }
       }
-      const int c = on_demand_class[original_field];
+      const int c = on_demand_class[field];
       ++class_size[c];
       if (default_class < 0 || class_size[c] > class_size[default_class]) default_class = c;
     }
     for (int c = 0; c < NUM_ALL_FIELDS; ++c)
     {
       if (c == default_class || !class_size[c] || on_demand_class[c] != c) continue;
-      for (int original_field = c; original_field < NUM_ALL_FIELDS; ++original_field)
-        if (on_demand_class[original_field] == c)
-          printf("case %s:", field_names[get_original_index(field_remappings,original_field)]);
+      for (int field = c; field < NUM_ALL_FIELDS; ++field)
+        if (on_demand_class[field] == c)
+          printf("case %s:", field_names[field]);
       printf("{");
-      printf_on_demand_stencil(curr_kernel,get_original_index(field_remappings,c),stencil);
+      printf_on_demand_stencil(curr_kernel,c,stencil);
       printf("}");
     }
     if (default_class >= 0)
     {
       printf("default: {");
-      printf_on_demand_stencil(curr_kernel,get_original_index(field_remappings,default_class),stencil);
+      printf_on_demand_stencil(curr_kernel,default_class,stencil);
       printf("}");
     }
     else
@@ -2707,7 +2685,7 @@ gen_stencil_functions(const int curr_kernel)
     	  if(!stencils_called[curr_kernel][stencil]) continue;
     	  if(stencil_is_pair[stencil]) continue;
   	  bool gen_stencil = false;
-  	  for (int profile = 0; profile < NUM_PROFILES; ++profile) gen_stencil |= (stencils_accessed[curr_kernel][NUM_ALL_FIELDS + profile_remappings[profile]][stencil] & AC_STENCIL_CALL);
+  	  for (int profile = 0; profile < NUM_PROFILES; ++profile) gen_stencil |= (stencils_accessed[curr_kernel][NUM_ALL_FIELDS + profile][stencil] & AC_STENCIL_CALL);
   	  if(!gen_stencil)
   	  {
   	          printf("const auto %s_profile __attribute__((unused)) = [&](const Profile& profile) { (void) profile; return (AcReal)NAN;};",stencil_names[stencil]);
@@ -2717,7 +2695,7 @@ gen_stencil_functions(const int curr_kernel)
   	         stencil_names[stencil]);
   	  printf("switch (profile) {");
   	  for (int profile = 0; profile < NUM_PROFILES; ++profile) {
-  	    if ((stencils_accessed[curr_kernel][NUM_ALL_FIELDS + profile_remappings[profile]][stencil] & AC_STENCIL_CALL) && stencil_valid_for_profile(stencil,prof_types[profile]))
+  	    if ((stencils_accessed[curr_kernel][NUM_ALL_FIELDS + profile][stencil] & AC_STENCIL_CALL) && stencil_valid_for_profile(stencil,prof_types[profile]))
 	    {
   	      printf("case %s: return p%d_s%d;", profile_names[profile], profile,
   	             stencil);
@@ -2734,11 +2712,10 @@ gen_stencil_functions(const int curr_kernel)
       printf("const auto incoming_%s __attribute__((unused)) = [&](const Field& field) {"
              "switch (field) {"
       		,ray_names[ray]);
-      for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+      for (int field = 0; field < NUM_ALL_FIELDS; ++field)
       {
-    	if ((incoming_ray_value_accessed[curr_kernel][original_field][ray]))
+    	if ((incoming_ray_value_accessed[curr_kernel][field][ray]))
 	{
-      		const int field = get_original_index(field_remappings,original_field);
       		printf("case %s: return f%s_incoming_r%s;", field_names[field], field_names[field],ray_names[ray]);
 	}
       }
@@ -2749,11 +2726,10 @@ gen_stencil_functions(const int curr_kernel)
       printf("const auto outgoing_%s __attribute__((unused)) = [&](const Field& field) {"
              "switch (field) {"
       		,ray_names[ray]);
-      for (int original_field = 0; original_field < NUM_ALL_FIELDS; ++original_field)
+      for (int field = 0; field < NUM_ALL_FIELDS; ++field)
       {
-    	if ((outgoing_ray_value_accessed[curr_kernel][original_field][ray]))
+    	if ((outgoing_ray_value_accessed[curr_kernel][field][ray]))
 	{
-      		const int field = get_original_index(field_remappings,original_field);
       		printf("case %s: return f%s_outgoing_r%s;", field_names[field], field_names[field],ray_names[ray]);
 	}
       }
@@ -2829,7 +2805,7 @@ printf_stencil_point(const int stencil, const int depth, const int height, const
 	    printf("stencils[%d][%d][%d][%d] *",stencil,depth,height,width);
 }
 void
-printf_stencil_read(const int curr_kernel, const int original_field, const int width, const int height, const int depth)
+printf_stencil_read(const int curr_kernel, const int field, const int width, const int height, const int depth)
 {
    if(is_raytracing_kernel(curr_kernel))
    {
@@ -2844,11 +2820,11 @@ printf_stencil_read(const int curr_kernel, const int original_field, const int w
    }
    if(is_x_raytrace_kernel(curr_kernel) && !AC_CPU_BUILD)
    {
-	printf("shared_mem_for_rays[threadIdx.y + shared_mem_z_stride*(threadIdx.z) + f%s_ray_index + shared_mem_x_offset + shared_mem_x_stride]",field_names[original_field]);
+	printf("shared_mem_for_rays[threadIdx.y + shared_mem_z_stride*(threadIdx.z) + f%s_ray_index + shared_mem_x_offset + shared_mem_x_stride]",field_names[field]);
    }
    else if(accesses_z_ray(curr_kernel) && SHARED_MEM_Z_RAYS && !AC_CPU_BUILD)
    {
-	printf("shared_mem_for_rays[threadIdx.x + blockDim.x*(threadIdx.y) + f%s_ray_index + shared_mem_z_offset + shared_mem_z_stride]",field_names[original_field]);
+	printf("shared_mem_for_rays[threadIdx.x + blockDim.x*(threadIdx.y) + f%s_ray_index + shared_mem_z_offset + shared_mem_z_stride]",field_names[field]);
    }
    
    else
@@ -2858,10 +2834,10 @@ printf_stencil_read(const int curr_kernel, const int original_field, const int w
    	printf("(AcReal)AC_READ_ONLY_LOAD(");
    	printf("f%s_base_ptr"
    	       "[DEVICE_VARIABLE_VTXBUF_IDX((%d),(%d),(%d),VAL(%s))])",
-   	       field_names[original_field], -STENCIL_ORDER / 2 + width,
+   	       field_names[field], -STENCIL_ORDER / 2 + width,
    	       -STENCIL_ORDER / 2 + height,
    	       -STENCIL_ORDER / 2 + depth,
-   	       vtxbuf_dims_str[original_field]
+   	       vtxbuf_dims_str[field]
    	       );
    }
 }
@@ -2890,12 +2866,11 @@ printf_stencil_base_pointers(const int curr_kernel)
 	for (int stencil = 0; stencil < NUM_STENCILS; ++stencil)
 		accessed |= stencil_preload_needed(curr_kernel,field,stencil);
 	if(!accessed) continue;
-	const int original_field = get_original_index(field_remappings,field);
 	printf("const %s const f%s_base_ptr = ((const %s)vba.in[%s])"
 	       " + DEVICE_VARIABLE_VTXBUF_IDX(vertexIdx.x,vertexIdx.y,vertexIdx.z,VAL(%s));",
-	       get_ptr_type(original_field), field_names[original_field],
-	       get_ptr_type(original_field), field_names[original_field],
-	       vtxbuf_dims_str[original_field]);
+	       get_ptr_type(field), field_names[field],
+	       get_ptr_type(field), field_names[field],
+	       vtxbuf_dims_str[field]);
    }
 }
 
@@ -2906,8 +2881,8 @@ printf_pair_stencil_point(const int curr_kernel, const PairStencilCalls calls, c
   for (size_t i = 0; i < calls.size; ++i) {
     const int stencil = calls.data[i].stencil;
     if (!stencils[stencil][depth][height][width]) continue;
-    const int field_a = get_original_index(field_remappings,calls.data[i].field_a);
-    const int field_b = get_original_index(field_remappings,calls.data[i].field_b);
+    const int field_a = calls.data[i].field_a;
+    const int field_b = calls.data[i].field_b;
     if (!pair_initialized[i])
       printf("auto f%s_f%s_s%s = ", field_names[field_a], field_names[field_b], stencil_names[stencil]);
     else
@@ -3021,20 +2996,19 @@ gen_kernel_body(const int curr_kernel)
                   // Pair stencils are computed in gen_stencil_functions
                   if (stencil_is_pair[stencil])
                     continue;
-		  const int original_field = get_original_index(field_remappings,field);
                   if (stencils[stencil][depth][height][width]) {
                     if (!stencil_initialized[field][stencil]) {
-                      printf("auto f%s_s%s = ", field_names[original_field], stencil_names[stencil]);
+                      printf("auto f%s_s%s = ", field_names[field], stencil_names[stencil]);
 		    }
 		    else
 		    {
-                      printf("f%s_s%s = ", field_names[original_field], stencil_names[stencil]);
-                      printf("%s(f%s_s%s, ", stencil_binary_ops[stencil], field_names[original_field],
+                      printf("f%s_s%s = ", field_names[field], stencil_names[stencil]);
+                      printf("%s(f%s_s%s, ", stencil_binary_ops[stencil], field_names[field],
                              stencil_names[stencil]);
 		    }
 		    printf_stencil_point(stencil,depth,height,width);
                     printf("%s(", stencil_unary_ops[stencil]);
-		    printf_stencil_read(curr_kernel,original_field,width,height,depth);
+		    printf_stencil_read(curr_kernel,field,width,height,depth);
 		    printf(")"
 		           "%s"
 		           ";"
@@ -3055,17 +3029,16 @@ gen_kernel_body(const int curr_kernel)
       {
       	for(int field = 0; field < NUM_ALL_FIELDS; ++field)
       	{
-      	  const int original_field = get_original_index(field_remappings,field);
       	  for(int ray = 0; ray < NUM_RAYS; ++ray)
       	  {
       	  	if(incoming_ray_value_accessed[curr_kernel][field][ray])
       	  	{
-      	  	   printf("const auto f%s_incoming_r%s = shared_mem_for_rays[(threadIdx.y-(%d)) + shared_mem_z_stride*(threadIdx.z-(%d)) + f%s_ray_index + shared_mem_x_offset];", field_names[original_field], ray_names[ray],ray_directions[ray].y, ray_directions[ray].z,field_names[original_field]);
+      	  	   printf("const auto f%s_incoming_r%s = shared_mem_for_rays[(threadIdx.y-(%d)) + shared_mem_z_stride*(threadIdx.z-(%d)) + f%s_ray_index + shared_mem_x_offset];", field_names[field], ray_names[ray],ray_directions[ray].y, ray_directions[ray].z,field_names[field]);
       	  	}
       	  	if(outgoing_ray_value_accessed[curr_kernel][field][ray])
       	  	{
 
-      	  	   printf("const auto f%s_outgoing_r%s = shared_mem_for_rays[(threadIdx.y+(%d)) + blockDim.y*(threadIdx.z+(%d)) + f%s_ray_index + shared_mem_x_offset + 2*shared_mem_x_stride];", field_names[original_field], ray_names[ray],ray_directions[ray].y, ray_directions[ray].z,field_names[original_field]);
+      	  	   printf("const auto f%s_outgoing_r%s = shared_mem_for_rays[(threadIdx.y+(%d)) + blockDim.y*(threadIdx.z+(%d)) + f%s_ray_index + shared_mem_x_offset + 2*shared_mem_x_stride];", field_names[field], ray_names[ray],ray_directions[ray].y, ray_directions[ray].z,field_names[field]);
       	  	}
       	  }
       	}
@@ -3074,16 +3047,15 @@ gen_kernel_body(const int curr_kernel)
       {
       	for(int field = 0; field < NUM_ALL_FIELDS; ++field)
       	{
-      	  const int original_field = get_original_index(field_remappings,field);
       	  for(int ray = 0; ray < NUM_RAYS; ++ray)
       	  {
       	  	if(incoming_ray_value_accessed[curr_kernel][field][ray])
       	  	{
-      	  	   printf("const auto f%s_incoming_r%s = shared_mem_for_rays[(threadIdx.x-(%d)) + blockDim.x*(threadIdx.y-(%d)) + f%s_ray_index + shared_mem_z_offset];", field_names[original_field], ray_names[ray],ray_directions[ray].x, ray_directions[ray].y,field_names[original_field]);
+      	  	   printf("const auto f%s_incoming_r%s = shared_mem_for_rays[(threadIdx.x-(%d)) + blockDim.x*(threadIdx.y-(%d)) + f%s_ray_index + shared_mem_z_offset];", field_names[field], ray_names[ray],ray_directions[ray].x, ray_directions[ray].y,field_names[field]);
       	  	}
       	  	if(outgoing_ray_value_accessed[curr_kernel][field][ray])
       	  	{
-      	  	   printf("const auto f%s_outgoing_r%s = shared_mem_for_rays[(threadIdx.x+(%d)) + blockDim.x*(threadIdx.y+(%d)) + f%s_ray_index + shared_mem_z_offset + 2*shared_mem_z_stride];", field_names[original_field], ray_names[ray],ray_directions[ray].x, ray_directions[ray].y,field_names[original_field]);
+      	  	   printf("const auto f%s_outgoing_r%s = shared_mem_for_rays[(threadIdx.x+(%d)) + blockDim.x*(threadIdx.y+(%d)) + f%s_ray_index + shared_mem_z_offset + 2*shared_mem_z_stride];", field_names[field], ray_names[ray],ray_directions[ray].x, ray_directions[ray].y,field_names[field]);
       	  	}
       	  }
       	}
@@ -3092,41 +3064,40 @@ gen_kernel_body(const int curr_kernel)
       {
       	for(int field = 0; field < NUM_ALL_FIELDS; ++field)
       	{
-      	  const int original_field = get_original_index(field_remappings,field);
       	  for(int ray = 0; ray < NUM_RAYS; ++ray)
       	  {
       	  	if(incoming_ray_value_accessed[curr_kernel][field][ray])
       	  	{
-      	  	   printf("const auto f%s_incoming_r%s = ", field_names[original_field], ray_names[ray]);
+      	  	   printf("const auto f%s_incoming_r%s = ", field_names[field], ray_names[ray]);
       	  	   printf("(");
       	  	   printf("(");
       	  	   printf("(AcReal)((%s)vba.in[%s])"
       	  	          "[DEVICE_VARIABLE_VTXBUF_IDX(vertexIdx.x-(%d),vertexIdx.y-(%d), "
       	  	          "vertexIdx.z-(%d),VAL(%s))])",
-			  get_ptr_type(original_field),
-      	  	          field_names[original_field],
+			  get_ptr_type(field),
+      	  	          field_names[field],
       	  		  ray_directions[ray].x,
       	  		  ray_directions[ray].y,
       	  		  ray_directions[ray].z,
-      	  	          vtxbuf_dims_str[original_field]
+      	  	          vtxbuf_dims_str[field]
       	  	          );
       	  	   printf(")");
       	  	   printf(";");
       	  	}
       	  	if(outgoing_ray_value_accessed[curr_kernel][field][ray])
       	  	{
-      	  	   printf("const auto f%s_outgoing_r%s = ", field_names[original_field], ray_names[ray]);
+      	  	   printf("const auto f%s_outgoing_r%s = ", field_names[field], ray_names[ray]);
       	  	   printf("(");
       	  	   printf("(");
       	  	   printf("(AcReal)((%s)vba.in[%s])"
       	  	          "[DEVICE_VARIABLE_VTXBUF_IDX(vertexIdx.x+(%d),vertexIdx.y+(%d), "
       	  	          "vertexIdx.z+(%d),VAL(%s))])",
-			  get_ptr_type(original_field),
-      	  	          field_names[original_field],
+			  get_ptr_type(field),
+      	  	          field_names[field],
       	  		  ray_directions[ray].x,
       	  		  ray_directions[ray].y,
       	  		  ray_directions[ray].z,
-      	  	          vtxbuf_dims_str[original_field]
+      	  	          vtxbuf_dims_str[field]
       	  	          );
       	  	   printf(")");
       	  	   printf(";");
@@ -3164,7 +3135,7 @@ gen_kernel_body(const int curr_kernel)
                   break;
 
                 // Skip if the stencil is not used
-                if (!stencil_preload_needed(curr_kernel,NUM_ALL_FIELDS + profile_remappings[profile],stencil))
+                if (!stencil_preload_needed(curr_kernel,NUM_ALL_FIELDS + profile,stencil))
                   continue;
 
                 // Skip if the stencil is invalid for profiles

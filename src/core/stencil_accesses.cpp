@@ -1565,6 +1565,22 @@ main(int argc, char* argv[])
   }
 
 
+  //TP: the analysis is run before the dead fields and profiles are known, so its results are in declaration order.
+  //    The Field and Profile enums of the final build put the dead ones last (field_remappings and profile_remappings
+  //    map an enum index to the declaration-order index), so the tables are permuted to the enum order
+  //    when the program/library is loaded and are indexed directly with Field/Profile (and NUM_ALL_FIELDS+Profile).
+  //    The declaration-order data (ac_decl_order_*) is read only by the permutation.
+  fprintf(fp,
+          "#include \"user_defines.h\"\n"
+          "//declaration-order index of the field or profile with enum index j (fields first, then the profiles)\n"
+          "static inline int ac_decl_order_index(const int j)\n"
+          "{ return j < NUM_ALL_FIELDS ? field_remappings[j] : NUM_ALL_FIELDS + profile_remappings[j-NUM_ALL_FIELDS]; }\n"
+          "//enum index of the field or profile with declaration-order index decl\n"
+          "static inline int ac_enum_order_index(const int decl)\n"
+          "{\n"
+          "  for (int j = 0; j < NUM_ALL_FIELDS+NUM_ALL_PROFILES; ++j) if (ac_decl_order_index(j) == decl) return j;\n"
+          "  return -1;\n"
+          "}\n");
   // {kernel, field, stencil, value} for the non-zero entries of stencils_accessed
   fprintf(fp,"#define AC_STENCILS_ACCESSED_NONZEROS {");
   for (const auto& e : output_stencils_accessed_nonzeros)
@@ -1574,7 +1590,7 @@ main(int argc, char* argv[])
           "#define AC_STENCILS_ACCESSED_FILL(table) \\\n"
           "  static const int ac_nonzeros[][4] = AC_STENCILS_ACCESSED_NONZEROS; \\\n"
           "  for (int ac_n = 0; ac_nonzeros[ac_n][0] >= 0; ++ac_n) \\\n"
-          "    table[ac_nonzeros[ac_n][0]][ac_nonzeros[ac_n][1]][ac_nonzeros[ac_n][2]] = (unsigned char)ac_nonzeros[ac_n][3];\n"
+          "    table[ac_nonzeros[ac_n][0]][ac_enum_order_index(ac_nonzeros[ac_n][1])][ac_nonzeros[ac_n][2]] = (unsigned char)ac_nonzeros[ac_n][3];\n"
           "#ifdef __cplusplus\n"
           "extern unsigned char ac_stencils_accessed_table[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_STENCILS];\n"
           "#ifdef AC_DEFINE_STENCIL_ACCESSES_TABLE\n"
@@ -1592,11 +1608,13 @@ main(int argc, char* argv[])
           "#undef AC_STENCILS_ACCESSED_NONZEROS\n");
 
   // {kernel, stencil, field_a, field_b} with field_a <= field_b, terminated by a sentinel to avoid an empty array
-  fprintf(fp,"static const int pair_stencil_calls[][4] __attribute__((unused)) = {");
+  fprintf(fp,"static const int ac_decl_order_pair_stencil_calls[][4] __attribute__((unused)) = {");
   for (const auto& call : output_pair_stencil_calls)
     fprintf(fp,"{%d,%d,%d,%d},",call[0],call[1],call[2],call[3]);
   fprintf(fp,"{-1,-1,-1,-1}};\n");
   fprintf(fp,"static const int num_pair_stencil_calls __attribute__((unused)) = %zu;\n",output_pair_stencil_calls.size());
+  //TP: in enum order, see ac_decl_order_index (the sentinel stays as it is)
+  fprintf(fp,"static int pair_stencil_calls[%zu][4] __attribute__((unused));\n",output_pair_stencil_calls.size()+1);
 
   fclose(fp_written_fields);
   fclose(fp_fields_read);
@@ -1606,15 +1624,55 @@ main(int argc, char* argv[])
   fclose(fp_profiles_written);
   fclose(fp_profile_has_stencil_op);
 
-  print_info_array(fp,"previous_accessed",output_previous_accessed);
-  print_info_array(fp,"incoming_ray_value_accessed",output_incoming_ray_value_accessed);
-  print_info_array(fp,"outgoing_ray_value_accessed",output_outgoing_ray_value_accessed);
-  print_info_array(fp,"write_called",write_output);
+  print_info_array(fp,"ac_decl_order_previous_accessed",output_previous_accessed);
+  print_info_array(fp,"ac_decl_order_incoming_ray_value_accessed",output_incoming_ray_value_accessed);
+  print_info_array(fp,"ac_decl_order_outgoing_ray_value_accessed",output_outgoing_ray_value_accessed);
+  print_info_array(fp,"ac_decl_order_write_called",write_output);
   print_info_array(fp,"write_complex_called",write_complex_output);
   print_info_array(fp,"value_complex_called",value_complex_output);
-  print_info_array(fp,"write_called_profile",write_profile_output);
-  print_info_array(fp,"reduced_profiles",output_reduced_profiles);
-  print_info_array(fp,"read_profiles",output_read_profiles);
+  print_info_array(fp,"ac_decl_order_write_called_profile",write_profile_output);
+  print_info_array(fp,"ac_decl_order_reduced_profiles",output_reduced_profiles);
+  print_info_array(fp,"ac_decl_order_read_profiles",output_read_profiles);
+  //TP: the same tables in enum order (see ac_decl_order_index), filled before the C++ dynamic initializers (priority 101)
+  fprintf(fp,
+          "static int previous_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES] __attribute__((unused));\n"
+          "static int incoming_ray_value_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1] __attribute__((unused));\n"
+          "static int outgoing_ray_value_accessed[NUM_KERNELS][NUM_ALL_FIELDS+NUM_ALL_PROFILES][NUM_RAYS+1] __attribute__((unused));\n"
+          "static int write_called[NUM_KERNELS][NUM_ALL_FIELDS] __attribute__((unused));\n"
+          "static int write_called_profile[NUM_KERNELS][NUM_ALL_PROFILES] __attribute__((unused));\n"
+          "static int reduced_profiles[NUM_KERNELS][NUM_ALL_PROFILES+1] __attribute__((unused));\n"
+          "static int read_profiles[NUM_KERNELS][NUM_ALL_PROFILES] __attribute__((unused));\n"
+          "__attribute__((constructor(101))) __attribute__((unused)) static void ac_enum_order_analysis_tables(void)\n"
+          "{\n"
+          "  for (int k = 0; k < NUM_KERNELS; ++k)\n"
+          "  {\n"
+          "    for (int j = 0; j < NUM_ALL_FIELDS+NUM_ALL_PROFILES; ++j)\n"
+          "    {\n"
+          "      const int decl = ac_decl_order_index(j);\n"
+          "      previous_accessed[k][j] = ac_decl_order_previous_accessed[k][decl];\n"
+          "      for (int ray = 0; ray < NUM_RAYS+1; ++ray)\n"
+          "      {\n"
+          "        incoming_ray_value_accessed[k][j][ray] = ac_decl_order_incoming_ray_value_accessed[k][decl][ray];\n"
+          "        outgoing_ray_value_accessed[k][j][ray] = ac_decl_order_outgoing_ray_value_accessed[k][decl][ray];\n"
+          "      }\n"
+          "    }\n"
+          "    for (int j = 0; j < NUM_ALL_FIELDS; ++j)\n"
+          "      write_called[k][j] = ac_decl_order_write_called[k][field_remappings[j]];\n"
+          "    for (int j = 0; j < NUM_ALL_PROFILES; ++j)\n"
+          "    {\n"
+          "      write_called_profile[k][j] = ac_decl_order_write_called_profile[k][profile_remappings[j]];\n"
+          "      reduced_profiles[k][j]     = ac_decl_order_reduced_profiles[k][profile_remappings[j]];\n"
+          "      read_profiles[k][j]        = ac_decl_order_read_profiles[k][profile_remappings[j]];\n"
+          "    }\n"
+          "  }\n"
+          "  for (int i = 0; i < num_pair_stencil_calls+1; ++i)\n"
+          "  {\n"
+          "    for (int c = 0; c < 4; ++c) pair_stencil_calls[i][c] = ac_decl_order_pair_stencil_calls[i][c];\n"
+          "    if (i == num_pair_stencil_calls) continue;\n"
+          "    pair_stencil_calls[i][2] = ac_enum_order_index(ac_decl_order_pair_stencil_calls[i][2]);\n"
+          "    pair_stencil_calls[i][3] = ac_enum_order_index(ac_decl_order_pair_stencil_calls[i][3]);\n"
+          "  }\n"
+          "}\n");
   print_info_array(fp,"reduced_reals",output_reduced_reals);
   print_info_array(fp,"reduced_ints",output_reduced_ints);
 #if AC_DOUBLE_PRECISION

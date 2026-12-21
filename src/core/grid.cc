@@ -679,14 +679,11 @@ check_pair_stencil_calls_match(const int kernel, const KernelAnalysisInfo& info)
 	// The products commute so the order of the fields does not matter
 	auto comp_time = [&](const int stencil, const int field_a, const int field_b)
 	{
-		// in case some fields are dead and Fields are re-ordered because of that
-		const int a_old = field_remappings[field_a];
-		const int b_old = field_remappings[field_b];
 		for(int i = 0; i < num_pair_stencil_calls; ++i)
 		{
 			if(pair_stencil_calls[i][0] != kernel || pair_stencil_calls[i][1] != stencil) continue;
-			if((pair_stencil_calls[i][2] == a_old && pair_stencil_calls[i][3] == b_old) ||
-			   (pair_stencil_calls[i][2] == b_old && pair_stencil_calls[i][3] == a_old)) return true;
+			if((pair_stencil_calls[i][2] == field_a && pair_stencil_calls[i][3] == field_b) ||
+			   (pair_stencil_calls[i][2] == field_b && pair_stencil_calls[i][3] == field_a)) return true;
 		}
 		return false;
 	};
@@ -731,10 +728,8 @@ check_compile_info_matches_runtime_info(const std::vector<KernelAnalysisInfo> in
 		{
 			for(int i = 0; i < NUM_STENCILS; ++i)
 			{
-				//TP: in case some fields are dead and Fields are re-ordered because of that
-				const int j_old = field_remappings[j];
 				//TP: we are a little bit messy by storing info about array reads of vertexbuffers to stencils_accessed so have to check is the stencil call bit set to filter array reads
-				const bool comp_time = (stencils_accessed[k][j_old][i] & AC_STENCIL_CALL);
+				const bool comp_time = (stencils_accessed[k][j][i] & AC_STENCIL_CALL);
 				const bool run_time  = (info[k].stencils_accessed[j][i] & AC_STENCIL_CALL);
 				if(run_time && !comp_time)
 					fatal("In Kernel %s Stencil %s used for %s at runtime but not generated!\n"
