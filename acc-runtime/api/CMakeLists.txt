@@ -224,10 +224,28 @@ else()
 		"${ACC_NUM_KERNEL_SOURCE_FILES}"
 	)
 endif()
+#TP: the options deciding which kernel variants are compiled are given to acc through the environment (not as compile
+#    definitions of acc) since the run-time compilation reuses the acc executable with possibly different options.
+#    With them acc writes only the variants that are compiled, instead of guarding all of them with #if.
+#    The stamp file changes only when the options do, so that acc is rerun then
+set(ACC_KERNEL_VARIANT_ENV
+	"ACC_CONTIGUOUS_KERNELS=${CONTIGUOUS_KERNELS_VAL}"
+	"ACC_CONTIGUOUS_KERNELS_ONLY=${CONTIGUOUS_KERNELS_ONLY_VAL}"
+	"ACC_LAUNCH_BOUND_VARIANTS=${LAUNCH_BOUND_VARIANTS_VAL}"
+	"ACC_MAX_THREADS_PER_BLOCK=${MAX_THREADS_PER_BLOCK}"
+)
+set(ACC_KERNEL_VARIANT_STAMP "${CMAKE_CURRENT_BINARY_DIR}/acc_kernel_variant_options.txt")
+set(ACC_KERNEL_VARIANT_STAMP_OLD "")
+if(EXISTS "${ACC_KERNEL_VARIANT_STAMP}")
+	file(READ "${ACC_KERNEL_VARIANT_STAMP}" ACC_KERNEL_VARIANT_STAMP_OLD)
+endif()
+if(NOT ACC_KERNEL_VARIANT_STAMP_OLD STREQUAL "${ACC_KERNEL_VARIANT_ENV}")
+	file(WRITE "${ACC_KERNEL_VARIANT_STAMP}" "${ACC_KERNEL_VARIANT_ENV}")
+endif()
   add_custom_command (
       COMMENT "Building ACC objects: ${DSL_MODULE_DIR}"
-      COMMAND  "${ACC_COMPILER}" ${ACC_COMPILER_ARGS}
-      DEPENDS ${DSL_SOURCES} acc
+      COMMAND  ${CMAKE_COMMAND} -E env ${ACC_KERNEL_VARIANT_ENV} "${ACC_COMPILER}" ${ACC_COMPILER_ARGS}
+      DEPENDS ${DSL_SOURCES} acc "${ACC_KERNEL_VARIANT_STAMP}"
       OUTPUT ${DSL_HEADERS} ${ACC_GENERATED_SOURCES}
   )
 
