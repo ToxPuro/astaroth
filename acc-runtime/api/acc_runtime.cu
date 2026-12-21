@@ -662,6 +662,18 @@ file_exists(const char* filename)
   return (stat (filename, &buffer) == 0);
 }
 
+#include "acc/profile_reduce_block_loops.h"
+//TP: only the inner of the y and z block loops of kernels reducing profiles is limited,
+//    and only if its partial sums are kept in an array (see AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR)
+static bool
+block_factor_is_valid(const AcKernel kernel, const int3 block_factor)
+{
+  if (!kernel_has_block_loops(kernel)) return true;
+  if (profile_reduce_has_y_block_array(kernel) && block_factor.y > AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR) return false;
+  if (profile_reduce_has_z_block_array(kernel) && block_factor.z > AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR) return false;
+  return true;
+}
+
 static int3
 get_kernel_block_factor(const AcKernel kernel)
 {
@@ -723,7 +735,7 @@ acReadOptimTBConfigs(const Volume block_factors_volume)
 	     int  was_sparse = atoi(entry.data[16]);
 	     //TP: older files do not have the column telling whether the block factors were autotuned
 	     const bool factors_were_autotuned = entry.size >= 18 && atoi(entry.data[17]);
-	     const bool factors_match = autotune_block_factors ? factors_were_autotuned
+	     const bool factors_match = autotune_block_factors ? factors_were_autotuned && block_factor_is_valid(AcKernel(kernel_index),read_block_factors)
 		                                               : (!factors_were_autotuned && read_block_factors == block_factors);
       	     if (factors_match && read_raytracing_factors == raytracing_subblock && was_sparse == sparse_autotuning && launch_bound_available)
       	     {
@@ -780,6 +792,12 @@ acRuntimeInit(const AcMeshInfo config)
   {
 	  kernel_block_factors[kernel]        = default_block_factor;
 	  kernel_block_factor_decided[kernel] = false;
+	  if (!block_factor_is_valid(AcKernel(kernel),default_block_factor))
+	  {
+		  fprintf(stderr,"AC ERROR: AC_thread_block_loop_factors (%d,%d,%d) exceed AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR (%d) in the inner block loop of %s\n",
+				  default_block_factor.x,default_block_factor.y,default_block_factor.z,AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR,kernel_names[kernel]);
+		  ERRCHK_ALWAYS(false);
+	  }
   }
   acAllocateArrays(config);
   acReadOptimTBConfigs(to_volume(config[AC_thread_block_loop_factors]));
@@ -1813,14 +1831,15 @@ should_autotune_block_factor(const AcKernel kernel)
 	 && !is_raytracing_kernel(kernel) && !AC_CPU_BUILD && set_tpb == (int3){0,0,0};
 }
 
+//TP: for now simply all y and z factors from 1 to AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR (factors beyond the dims add nothing)
 static std::vector<AcAutotuneSample>
-get_block_factor_samples(const int3 dims, const dim3 tpb, const int launch_bound)
+get_block_factor_samples(const AcKernel kernel, const int3 dims, const dim3 tpb, const int launch_bound)
 {
   //TP: x is kept 1 to ease warp reductions (see acHostUpdateParams)
   std::vector<AcAutotuneSample> res{};
-  for (int z = 1; z <= max(dims.z,1); z *= 2)
-	  for (int y = 1; y <= max(dims.y,1); y *= 2)
-		  res.push_back((AcAutotuneSample){tpb,(int3){1,y,z},launch_bound});
+  for (int z = 1; z <= min(max(dims.z,1),AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR); ++z)
+	  for (int y = 1; y <= min(max(dims.y,1),AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR); ++y)
+		  if (block_factor_is_valid(kernel,(int3){1,y,z})) res.push_back((AcAutotuneSample){tpb,(int3){1,y,z},launch_bound});
   return res;
 }
 
@@ -1852,7 +1871,7 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
 	if (found_tpb)
 	{
 		//TP: search the factors with the tpb found for the default factor and retune the tpb if a better factor is found
-		const AcAutotuneMeasurement best_factor = measure_autotune_samples(kernel,start,end,vba,num_iters,get_block_factor_samples(dims,best_measurement.tpb,best_measurement.launch_bound));
+		const AcAutotuneMeasurement best_factor = measure_autotune_samples(kernel,start,end,vba,num_iters,get_block_factor_samples(kernel,dims,best_measurement.tpb,best_measurement.launch_bound));
 		if (best_factor.time < best_measurement.time && !(best_factor.block_factor == block_factor))
 		{
 			block_factor = best_factor.block_factor;

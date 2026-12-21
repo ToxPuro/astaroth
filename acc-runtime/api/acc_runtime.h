@@ -69,6 +69,9 @@
 #define CONSTEXPR
 #define MAYBE_UNUSED
 #endif
+//TP: kernels reducing profiles which keep the coordinate of the inner of the y and z block loops keep its partial sums
+//    in a fixed size per-thread array (see acc/profile_reduce_block_loops.h), so the factor of that loop may not exceed this
+#define AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR (16)
 
 typedef struct KernelReduceOutput {
   int variable;

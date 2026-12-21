@@ -89,6 +89,7 @@ typedef enum {
 #include "stencil_accesses.h"
 #include "3d_caching_implementations.h"
 #include "mem_access_helper_funcs.h"
+#include "profile_reduce_block_loops.h"
 // clang-format on
 
 #include "kernel_static_info.h"
@@ -231,21 +232,6 @@ gen_stencil_definitions(bool gen_analysis)
   }
   fprintf(stencil_coeffs_file,"};");
   fclose(stencil_coeffs_file);
-}
-
-bool
-z_block_loop_before_y(const int curr_kernel)
-{
-	int reductions_across_y = 0;
-	int reductions_across_z = 0;
-	for(int i = 0; i < NUM_PROFILES; ++i)
-	{
-		if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
-		reductions_across_y += (prof_types[i] == PROFILE_XZ || prof_types[i] == PROFILE_ZX || prof_types[i] == PROFILE_Z);
-		reductions_across_z += (prof_types[i] == PROFILE_YX || prof_types[i] == PROFILE_XY || prof_types[i] == PROFILE_Y);
-	}
-	return reductions_across_y > reductions_across_z;
-
 }
 
 int
@@ -607,9 +593,13 @@ gen_kernel_block_loops(const int curr_kernel)
 	{
 		if(kernel_has_block_loops(curr_kernel) && !AC_CPU_BUILD)
 	    		printf("[[maybe_unused]] constexpr size_t warp_leader_id  = 0;");
-		gen_warp_id();
 		gen_lane_id();
-		gen_warp_out_index();
+		//TP: warp_id and warp_out_index only address the scalar reduction scratchpads, profile reductions use their own indexes
+		if(kernel_reduces_scalar(curr_kernel))
+		{
+			gen_warp_id();
+			gen_warp_out_index();
+		}
        #if AC_USE_HIP
 	        printf("[[maybe_unused]] auto AC_INTERNAL_active_threads = __ballot(1);");
        #else
@@ -660,7 +650,18 @@ gen_kernel_block_loops(const int curr_kernel)
 	printf("[[maybe_unused]] const int last_block_idx_y = (AC_INTERNAL_block_factor_y < calculated_end_y ? AC_INTERNAL_block_factor_y : calculated_end_y) -1;");
 	printf("[[maybe_unused]] const int last_block_idx_z = (AC_INTERNAL_block_factor_z < calculated_end_z ? AC_INTERNAL_block_factor_z : calculated_end_z) -1;");
 
-  	printf("for(int current_block_idx_x = 0; current_block_idx_x < AC_INTERNAL_block_factor_x; ++current_block_idx_x) {");
+	//TP: the loops stop once the whole thread block is past the end, so a factor larger than needed costs no fully out-of-bounds iterations.
+	//    The bound is that of the first thread of the block, i.e. the same for the whole block, so the warp operations (ballots, shuffles) inside
+	//    the loops stay uniform. last_block_idx_y/z on the other hand depend on threadIdx and are at most one smaller than the loop bound
+	for(int i = 0; i < 3; ++i)
+	{
+		const char c = "xyz"[i];
+		printf("const int AC_INTERNAL_block_loop_end_%c = AC_INTERNAL_BLOCK_LOOPS ? "
+		       "min(AC_INTERNAL_block_factor_%c, (end.%c-start.%c-(int)(blockIdx.%c*blockDim.%c) + (int)step_size.%c - 1)/(int)step_size.%c) : 1;",
+		       c,c,c,c,c,c,c,c);
+	}
+
+  	printf("for(int current_block_idx_x = 0; current_block_idx_x < AC_INTERNAL_block_loop_end_x; ++current_block_idx_x) {");
         if(reduce_sum_real_x_called[curr_kernel])
 	{
 		for(int i = 0; i < NUM_PROFILES; ++i)
@@ -675,15 +676,15 @@ gen_kernel_block_loops(const int curr_kernel)
 	{
 		if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
 		if(!z_before && (prof_types[i] == PROFILE_XZ || prof_types[i] == PROFILE_ZX || prof_types[i] == PROFILE_Z))
-			printf("AcReal %s_reduce_output[16]{};",profile_names[i]);
+			printf("AcReal %s_reduce_output[AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR]{};",profile_names[i]);
 		if(z_before && (prof_types[i] == PROFILE_XY || prof_types[i] == PROFILE_YX || prof_types[i] == PROFILE_Y))
-			printf("AcReal %s_reduce_output[16]{};",profile_names[i]);
+			printf("AcReal %s_reduce_output[AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR]{};",profile_names[i]);
 	}
 
 	if(z_before)
-  		printf("for(int current_block_idx_z = 0; current_block_idx_z < AC_INTERNAL_block_factor_z; ++current_block_idx_z) {");
+  		printf("for(int current_block_idx_z = 0; current_block_idx_z < AC_INTERNAL_block_loop_end_z; ++current_block_idx_z) {");
 	else
-  		printf("for(int current_block_idx_y = 0; current_block_idx_y < AC_INTERNAL_block_factor_y; ++current_block_idx_y) {");
+  		printf("for(int current_block_idx_y = 0; current_block_idx_y < AC_INTERNAL_block_loop_end_y; ++current_block_idx_y) {");
 
 	for(int i = 0; i < NUM_PROFILES; ++i)
 	{
@@ -695,9 +696,9 @@ gen_kernel_block_loops(const int curr_kernel)
 	}
 
 	if(!z_before)
-  		printf("for(int current_block_idx_z = 0; current_block_idx_z < AC_INTERNAL_block_factor_z; ++current_block_idx_z) {");
+  		printf("for(int current_block_idx_z = 0; current_block_idx_z < AC_INTERNAL_block_loop_end_z; ++current_block_idx_z) {");
 	else
-  		printf("for(int current_block_idx_y = 0; current_block_idx_y < AC_INTERNAL_block_factor_y; ++current_block_idx_y) {");
+  		printf("for(int current_block_idx_y = 0; current_block_idx_y < AC_INTERNAL_block_loop_end_y; ++current_block_idx_y) {");
   	printf("const dim3 current_block_idx = {"
 			"blockIdx.x + current_block_idx_x*gridDim.x," 
 			"blockIdx.y + current_block_idx_y*gridDim.y," 
