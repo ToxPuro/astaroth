@@ -341,7 +341,7 @@ Kernel bench_init_kernel()
 	pos = grid_position()
 	write(CG_P, sin(pos.x) + cos(2.0*pos.y) + 0.5*sin(3.0*pos.z))
 	write(CG_R, cos(pos.x)*sin(pos.y) + 0.25)
-	write(CG_Z, sin(pos.x + pos.y + pos.z))
+	write(CG_Z, sin(pos.x + pos.y + pos.z) + 0.5)
 }
 
 Kernel bench_fused_kernel(real laplace_sign)
