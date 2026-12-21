@@ -1388,8 +1388,6 @@ write_no_block_loop_kernel_tables(const char** names, const int n)
 static void
 split_user_kernels(int num_output_kernel_files)
 {
-  // We want to use this only when more than 1 output file is requested.
-  assert(num_output_kernel_files > 1);
   read_kernel_variant_options();
 
   DIR *ac_kernels_dir = opendir("ac_kernels");
