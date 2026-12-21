@@ -126,9 +126,8 @@ acHostUpdateParams(AcMeshInfo* config_ptr)
 	    config[AC_max_tpb_for_reduce_kernels].y,
 	    config[AC_max_tpb_for_reduce_kernels].z
     };
-    //TP: because of this safety factor (worse for x since in general x is the biggest tpb) and because x is easy to reduce (can do warp reduce)
-    //AC_thread_block_loop_factors.x is for now enforced to be 1
-    ERRCHK_ALWAYS(config[AC_thread_block_loop_factors].x == 1);
+    //TP: x needs no safety factor: each iteration of the x block loop writes its own partial sums at the actual x position
+    //    (or warp of it), which is what the x extent of the tile below covers
 
     int3 tile_dims = ceil_div(config[AC_nlocal],config[AC_thread_block_loop_factors]) + safety_factor;
     tile_dims.x = 

@@ -682,24 +682,41 @@ get_kernel_block_factor(const AcKernel kernel)
   return kernel_block_factors[kernel];
 }
 
-//TP: has to match the calculation of AC_reduction_tile_dimensions in acHostUpdateParams
+//TP: the warp size of the device, set in acRuntimeInit (get_device_prop queries the device each time)
+static int device_warp_size = 1;
+
+//TP: has to match the calculation of AC_reduction_tile_dimensions in acHostUpdateParams.
+//    For kernels with x innermost (see x_inner_block_loops_outer_axis) the x extent depends also on tpb.x and is not covered by acHostUpdateParams:
+//    their partial sums are kept per thread position without the x loop offset, so only the first min(nx, bpg.x*tpb.x) positions (or warps of them) are written
 static int3
-get_reduction_tile(const VertexBufferArray& vba, const int3 block_factor)
+get_reduction_tile(const VertexBufferArray& vba, const AcKernel kernel, const int3 block_factor, const dim3 tpb, const int3 dims)
 {
   const int3 default_tile = to_int3(vba.computational_dims.reduction_tile);
-  if (block_factor == default_block_factor || AC_CPU_BUILD) return default_tile;
+  if (AC_CPU_BUILD) return default_tile;
   const int3 nlocal = to_int3(vba.computational_dims.nn);
-  const int3 safety_factor = {0, max_tpb_for_reduce_kernels.y, max_tpb_for_reduce_kernels.z};
-  int3 tile = ceil_div(nlocal,block_factor) + safety_factor;
-  tile.x = default_tile.x;
+  int3 tile = default_tile;
+  if (!(block_factor == default_block_factor))
+  {
+	  const int3 safety_factor = {0, max_tpb_for_reduce_kernels.y, max_tpb_for_reduce_kernels.z};
+	  tile = ceil_div(nlocal,block_factor) + safety_factor;
+	  tile.x = default_tile.x;
+  }
+  //TP: never larger than the default x extent, which kernels launched also on the halos (dims.x > nx) keep
+  if (block_factor.x > 1 && tpb.x > 0 && dims.x > 0 && kernel_has_block_loops(kernel) && x_inner_block_loops_outer_axis(kernel))
+  {
+	  const int threads_x = (int)tpb.x;
+	  const int bpg_x     = (dims.x + threads_x*block_factor.x - 1)/(threads_x*block_factor.x);
+	  const int covered   = min(dims.x, bpg_x*threads_x);
+	  tile.x = min(default_tile.x, nlocal.x < device_warp_size ? covered : (covered + device_warp_size - 1)/device_warp_size);
+  }
   return tile;
 }
 
 static void
-set_block_factor(VertexBufferArray& vba, const int3 block_factor)
+set_block_factor(VertexBufferArray& vba, const AcKernel kernel, const int3 block_factor, const dim3 tpb, const int3 dims)
 {
   vba.on_device.block_factor   = block_factor;
-  vba.on_device.reduction_tile = get_reduction_tile(vba,block_factor);
+  vba.on_device.reduction_tile = get_reduction_tile(vba,kernel,block_factor,tpb,dims);
 }
 
 static void
@@ -783,6 +800,7 @@ acRuntimeInit(const AcMeshInfo config)
   x_ray_shared_mem_block_size = config[AC_x_ray_shared_mem_block_size];
   z_ray_shared_mem_block_size = config[AC_z_ray_shared_mem_block_size];
   max_tpb_for_reduce_kernels = config[AC_max_tpb_for_reduce_kernels];
+  if (!AC_CPU_BUILD) device_warp_size = get_device_prop().warpSize;
   set_tpb = config[AC_set_tpb];
   autotune_block_factors = config[AC_autotune_thread_block_loop_factors];
   ERRCHK_ALWAYS(config[AC_autotune_memory_headroom] >= 0);
@@ -1087,7 +1105,7 @@ acSetReduceOffset(AcKernel kernel, const Volume start_volume,
   const TBConfig tbconf = getOptimalTBConfig(kernel, start, end, vba);
   const dim3 tpb        = tbconf.tpb;
   const int3 dims       = tbconf.dims;
-  set_block_factor(vba,get_kernel_block_factor(kernel));
+  set_block_factor(vba,kernel,get_kernel_block_factor(kernel),tpb,dims);
   const dim3 bpg        = to_dim3(get_bpg(to_volume(dims),kernel,vba.on_device.block_factor, to_volume(tpb)));
   update_reduce_offsets_and_resize(kernel,start,tpb,bpg,vba);
   return AC_SUCCESS;
@@ -1104,7 +1122,7 @@ acLaunchKernelCommon(AcKernel kernel, const cudaStream_t stream, const int3 star
 	             VertexBufferArray vba, const dim3 tpb, const int launch_bound)
 {
   const int3 dims       = get_kernel_dims(kernel,start,end);
-  set_block_factor(vba,get_kernel_block_factor(kernel));
+  set_block_factor(vba,kernel,get_kernel_block_factor(kernel),tpb,dims);
   const dim3 bpg        = to_dim3(get_bpg(to_volume(dims),kernel,vba.on_device.block_factor, to_volume(tpb)));
   if (kernel_calls_reduce[kernel] && reduce_offsets[kernel].find(start) == reduce_offsets[kernel].end())
   {
@@ -1746,7 +1764,7 @@ measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end
   {
         const dim3 tpb = samples[sample].tpb;
         const int launch_bound = samples[sample].launch_bound;
-	set_block_factor(vba,samples[sample].block_factor);
+	set_block_factor(vba,kernel,samples[sample].block_factor,tpb,dims);
         const dim3 bpg    = to_dim3(
                                 get_bpg(to_volume(dims),kernel,vba.on_device.block_factor,
                                 to_volume(tpb)
@@ -1831,28 +1849,36 @@ should_autotune_block_factor(const AcKernel kernel)
 	 && !is_raytracing_kernel(kernel) && !AC_CPU_BUILD && set_tpb == (int3){0,0,0};
 }
 
-//TP: for now simply all y and z factors from 1 to AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR (factors beyond the dims add nothing)
+//TP: for now simply all factors from 1 to AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR (factors beyond the dims add nothing)
 static std::vector<AcAutotuneSample>
 get_block_factor_samples(const AcKernel kernel, const int3 dims, const dim3 tpb, const int launch_bound)
 {
-  //TP: x is kept 1 to ease warp reductions (see acHostUpdateParams)
   std::vector<AcAutotuneSample> res{};
   for (int z = 1; z <= min(max(dims.z,1),AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR); ++z)
 	  for (int y = 1; y <= min(max(dims.y,1),AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR); ++y)
-		  if (block_factor_is_valid(kernel,(int3){1,y,z})) res.push_back((AcAutotuneSample){tpb,(int3){1,y,z},launch_bound});
+		  for (int x = 1; x <= min(max(dims.x,1),AC_MAX_PROFILE_REDUCE_BLOCK_FACTOR); ++x)
+			  if (block_factor_is_valid(kernel,(int3){x,y,z})) res.push_back((AcAutotuneSample){tpb,(int3){x,y,z},launch_bound});
   return res;
 }
 
 //TP: shrink the profile scratchpads to what the kernels autotuned so far need, since trying out small factors could have grown them
 static void
-shrink_profile_scratchpads(const VertexBufferArray vba, const AcKernel current_kernel)
+shrink_profile_scratchpads(const VertexBufferArray vba, const AcKernel current_kernel, const dim3 current_tpb, const int3 current_dims)
 {
+  //TP: the tile can depend on the tpb (see get_reduction_tile) so take the largest one over the configurations of the kernel
   int3 kernel_tiles[NUM_KERNELS+1]{};
   for (int kernel = 0; kernel < NUM_KERNELS; ++kernel)
   {
-	  bool used = kernel == current_kernel;
-	  for (const auto& c : tbconfigs) used |= (c.kernel == kernel);
-	  kernel_tiles[kernel] = used ? get_reduction_tile(vba,get_kernel_block_factor(AcKernel(kernel))) : (int3){0,0,0};
+	  const int3 block_factor = get_kernel_block_factor(AcKernel(kernel));
+	  int3 tile = {0,0,0};
+	  const auto include = [&](const dim3 tpb, const int3 dims)
+	  {
+		  const int3 t = get_reduction_tile(vba,AcKernel(kernel),block_factor,tpb,dims);
+		  tile = (int3){max(tile.x,t.x),max(tile.y,t.y),max(tile.z,t.z)};
+	  };
+	  if (kernel == current_kernel) include(current_tpb,current_dims);
+	  for (const auto& c : tbconfigs) if (c.kernel == kernel) include(c.tpb,c.dims);
+	  kernel_tiles[kernel] = tile;
   }
   acVBAShrinkProfileScratchpads(vba,kernel_tiles);
 }
@@ -1887,7 +1913,7 @@ autotune(const AcKernel kernel, const int3 start, const int3 end, VertexBufferAr
 		fflush(stderr);
 	}
   }
-  if (autotune_block_factors) shrink_profile_scratchpads(vba,kernel);
+  if (autotune_block_factors) shrink_profile_scratchpads(vba,kernel,best_measurement.tpb,dims);
   const TBConfig c = {
       .kernel = kernel,
       .dims   = dims,

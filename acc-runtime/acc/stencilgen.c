@@ -454,6 +454,77 @@ gen_warp_out_index()
 	printf("[[maybe_unused]] const int warp_out_index =  vba.reduce_offset + warp_id + block_id*warps_per_block;");
 }
 
+//TP: the block loops of kernels whose reduced profiles all keep only the outer axis (see x_inner_block_loops_outer_axis):
+//      for(outer) { partial sums; for(middle) { for(x) { body } } AC_INTERNAL_after_inner_block_loops(); }
+//    The body only accumulates into the partial sums of the thread, which thus sum over both the middle loop and the x loop.
+//    The trip counts of the loops are the same for the whole thread block, so all threads of a warp reach AC_INTERNAL_after_inner_block_loops
+//    together and the warp reduction there is over full warps. Threads without points in the domain hold zeros.
+//    The slot of the thread is its position without the loop offsets of the summed axes, like the y and z slots of the default order
+static void
+gen_x_inner_block_loops(const int curr_kernel, const char outer_axis)
+{
+	const char middle_axis = outer_axis == 'z' ? 'y' : 'z';
+	const AcProfileType type = outer_axis == 'z' ? PROFILE_Z : PROFILE_Y;
+	printf("for(int current_block_idx_%c = 0; current_block_idx_%c < AC_INTERNAL_block_loop_end_%c; ++current_block_idx_%c) {",outer_axis,outer_axis,outer_axis,outer_axis);
+	for(int i = 0; i < NUM_PROFILES; ++i)
+	{
+		if(!reduced_profiles[curr_kernel][profile_remappings[i]] || prof_types[i] != type) continue;
+		printf("AcReal %s_reduce_output{0.0};",profile_names[i]);
+	}
+	printf("[[maybe_unused]] const auto AC_INTERNAL_after_inner_block_loops = [&](){");
+	//TP: the thread position without loop offsets for the summed axes and with the loop offset for the kept axis
+	printf("const int3 AC_INTERNAL_slot_pos = (int3){"
+	       "static_cast<int>(threadIdx.x + blockIdx.x * blockDim.x),"
+	       "static_cast<int>(threadIdx.y + %s * blockDim.y),"
+	       "static_cast<int>(threadIdx.z + %s * blockDim.z),"
+	       "};",
+	       outer_axis == 'y' ? "(blockIdx.y + current_block_idx_y*gridDim.y)" : "blockIdx.y",
+	       outer_axis == 'z' ? "(blockIdx.z + current_block_idx_z*gridDim.z)" : "blockIdx.z");
+	//TP: in the warp path all lanes have the same y and z (tpb.x is a multiple of the warp size), so it is enough that the leader is in the domain
+	printf("const bool AC_INTERNAL_slot_in_domain = "
+	       "start.x + AC_INTERNAL_slot_pos.x - (int)(blockDim.x %% warp_size == 0 ? lane_id : 0) < end.x && "
+	       "start.y + AC_INTERNAL_slot_pos.y < end.y && start.z + AC_INTERNAL_slot_pos.z < end.z;");
+	const char* scratchpad_idx_rest = outer_axis == 'z'
+		? "vba.reduction_tile.x*(start.y - NGHOST + AC_INTERNAL_slot_pos.y + vba.reduction_tile.y*(start.z + AC_INTERNAL_slot_pos.z))"
+		: "vba.reduction_tile.x*((start.y + AC_INTERNAL_slot_pos.y) + VAL(AC_mlocal).y*(start.z - NGHOST + AC_INTERNAL_slot_pos.z))";
+	printf("if(blockDim.x %% warp_size != 0) {");
+	printf("if(AC_INTERNAL_slot_in_domain) {");
+	for(int i = 0; i < NUM_PROFILES; ++i)
+	{
+		if(!reduced_profiles[curr_kernel][profile_remappings[i]] || prof_types[i] != type) continue;
+		printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(%s)][start.x - NGHOST + AC_INTERNAL_slot_pos.x + %s] = %s_reduce_output;",
+				profile_names[i],scratchpad_idx_rest,profile_names[i]);
+	}
+	printf("}");
+	printf("}");
+	printf("else {");
+#if AC_USE_HIP
+	printf("AC_INTERNAL_active_threads = __ballot(1);");
+#else
+	printf("AC_INTERNAL_active_threads = __ballot_sync(0xffffffff,1);");
+#endif
+	printf("AC_INTERNAL_active_threads_are_contiguos = true;");
+	printf("AC_INTERNAL_all_threads_active = true;");
+	for(int i = 0; i < NUM_PROFILES; ++i)
+	{
+		if(!reduced_profiles[curr_kernel][profile_remappings[i]] || prof_types[i] != type) continue;
+		printf("{");
+		printf("const AcReal reduce_res = warp_reduce_sum_real(%s_reduce_output);",profile_names[i]);
+		printf("if(lane_id == warp_leader_id && AC_INTERNAL_slot_in_domain) d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(%s)][(start.x - VAL(AC_nmin).x + AC_INTERNAL_slot_pos.x)/warp_size + %s] = reduce_res;",
+				profile_names[i],scratchpad_idx_rest);
+		printf("}");
+	}
+	printf("}");
+	printf("};");
+	printf("for(int current_block_idx_%c = 0; current_block_idx_%c < AC_INTERNAL_block_loop_end_%c; ++current_block_idx_%c) {",middle_axis,middle_axis,middle_axis,middle_axis);
+	printf("for(int current_block_idx_x = 0; current_block_idx_x < AC_INTERNAL_block_loop_end_x; ++current_block_idx_x) {");
+  	printf("const dim3 current_block_idx = {"
+			"blockIdx.x + current_block_idx_x*gridDim.x," 
+			"blockIdx.y + current_block_idx_y*gridDim.y," 
+			"blockIdx.z + current_block_idx_z*gridDim.z," 
+			"};");
+}
+
 void
 gen_kernel_block_loops(const int curr_kernel)
 {
@@ -661,6 +732,15 @@ gen_kernel_block_loops(const int curr_kernel)
 		       c,c,c,c,c,c,c,c);
 	}
 
+	const char outer_axis = x_inner_block_loops_outer_axis(curr_kernel);
+	if(outer_axis)
+	{
+		gen_x_inner_block_loops(curr_kernel,outer_axis);
+		return;
+	}
+	//TP: called by the code closing the block loops (see gen_kernel_postfixes_recursive in codegen.c) after the inner two loops,
+	//    only kernels with x innermost write there
+	printf("[[maybe_unused]] const auto AC_INTERNAL_after_inner_block_loops = [&](){};");
   	printf("for(int current_block_idx_x = 0; current_block_idx_x < AC_INTERNAL_block_loop_end_x; ++current_block_idx_x) {");
         if(reduce_sum_real_x_called[curr_kernel])
 	{
@@ -954,9 +1034,11 @@ gen_profile_funcs(const int kernel)
 
   }
   {
+    //TP: the partial sums of the y and z block loops accumulate over the iterations into the slot of the thread without the loop offset,
+    //    while the x block loop is the outermost one and each of its iterations writes its own partial sums, so x includes the loop offset
     if(kernel_has_block_loops(kernel))
     	printf("[[maybe_unused]] const int3 profileReduceOutputVertexIdx= (int3){"
-    	       "static_cast<int>(threadIdx.x + blockIdx.x * blockDim.x),"
+    	       "static_cast<int>(threadIdx.x + current_block_idx.x * blockDim.x),"
     	       "static_cast<int>(threadIdx.y + blockIdx.y * blockDim.y),"
     	       "static_cast<int>(threadIdx.z + blockIdx.z * blockDim.z),"
     	       "};");    
@@ -992,7 +1074,6 @@ gen_profile_funcs(const int kernel)
     	printf("};");
     }
 
-    //!!TP: NOTE this only works as long as blockfactor.x == 1!!
     if(!reduce_sum_real_y_called[kernel]){}
     else if(!get_num_reduced_profiles(PROFILE_Y,kernel))
     {
@@ -1003,6 +1084,20 @@ gen_profile_funcs(const int kernel)
     	printf("const auto reduce_sum_real_y __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.y] += val;");
 	printf("};");
+    }
+    else if(x_inner_block_loops_outer_axis(kernel) == 'y')
+    {
+    	//TP: only accumulate, the partial sums are written after the inner block loops (see gen_x_inner_block_loops)
+    	printf("const auto reduce_sum_real_y __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
+    	printf("switch (output) {");
+    	for(int i = 0; i < NUM_PROFILES; ++i)
+    	{
+    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_Y) continue;
+    	 	printf("case %s: { %s_reduce_output += val; break;}",profile_names[i],profile_names[i]);
+    	}
+    	printf("default: {}");
+    	printf("}");
+    	printf("};");
     }
     else
     {
@@ -1045,9 +1140,22 @@ gen_profile_funcs(const int kernel)
     	printf("d_symbol_reduce_scratchpads_real[PROF_SCRATCHPAD_INDEX(output)][vertexIdx.z] += val;");
 	printf("};");
     }
+    else if(x_inner_block_loops_outer_axis(kernel) == 'z')
+    {
+    	//TP: only accumulate, the partial sums are written after the inner block loops (see gen_x_inner_block_loops)
+    	printf("const auto reduce_sum_real_z __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
+    	printf("switch (output) {");
+    	for(int i = 0; i < NUM_PROFILES; ++i)
+    	{
+    	        if(!reduced_profiles[kernel][profile_remappings[i]] || prof_types[i] != PROFILE_Z) continue;
+    	 	printf("case %s: { %s_reduce_output += val; break;}",profile_names[i],profile_names[i]);
+    	}
+    	printf("default: {}");
+    	printf("}");
+    	printf("};");
+    }
     else
     {
-    	//!!TP: NOTE this only works as long as blockfactor.x == 1!!
     	printf("const auto reduce_sum_real_z __attribute__((unused)) = [&](const AcReal& val, const Profile& output) {if((int)output >= NUM_PROFILES) return;");
     	printf("switch (output) {");
     	for(int i = 0; i < NUM_PROFILES; ++i)
@@ -2042,7 +2150,9 @@ gen_return_if_oob(const int curr_kernel)
        {
        		printf("const bool out_of_bounds = vertexIdx.x >= end.x || vertexIdx.y >= end.y || vertexIdx.z >= end.z;\n");
        }
-       if(kernel_calls_reduce[curr_kernel] && !AC_CPU_BUILD)
+       //TP: with x innermost (see gen_x_inner_block_loops) the profiles are not reduced inside the loops so the ballot is only needed for scalar reductions
+       const bool needs_in_loop_ballot = !(kernel_has_block_loops(curr_kernel) && x_inner_block_loops_outer_axis(curr_kernel) && !kernel_reduces_scalar(curr_kernel));
+       if(kernel_calls_reduce[curr_kernel] && !AC_CPU_BUILD && needs_in_loop_ballot)
        {
 		const char* type = kernel_has_block_loops(curr_kernel) || BUFFERED_REDUCTIONS ? "" : "[[maybe_unused]] const auto";
 #if AC_USE_HIP

@@ -43,3 +43,25 @@ profile_reduce_has_z_block_array(const int curr_kernel)
 {
 	return !z_block_loop_before_y(curr_kernel) && num_reduced_profiles_keeping(curr_kernel,profile_type_keeps_z) > 0;
 }
+//TP: kernels whose reduced profiles all keep only z (PROFILE_Z) or all keep only y (PROFILE_Y) loop over the kept axis outermost and over x innermost.
+//    The partial sums of a thread then accumulate over both summed axes, x included, and are written once per iteration of the outer loop,
+//    after the inner loops (see gen_kernel_block_loops and AC_INTERNAL_after_inner_block_loops in stencilgen.c).
+//    Returns the outer axis ('z' or 'y'), or 0 if the kernel uses the default order with x outermost
+static inline char
+x_inner_block_loops_outer_axis(const int curr_kernel)
+{
+	bool reduces = false;
+	bool only_z  = true;
+	bool only_y  = true;
+	for(int i = 0; i < NUM_PROFILES; ++i)
+	{
+		if(!reduced_profiles[curr_kernel][profile_remappings[i]]) continue;
+		reduces = true;
+		only_z &= prof_types[i] == PROFILE_Z;
+		only_y &= prof_types[i] == PROFILE_Y;
+	}
+	if(!reduces) return 0;
+	if(only_z)   return 'z';
+	if(only_y)   return 'y';
+	return 0;
+}

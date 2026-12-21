@@ -4933,7 +4933,12 @@ gen_kernel_postfixes_recursive(ASTNode* node, const bool gen_mem_accesses)
 	{
 		gen_all_final_reductions(compound_statement,kernel_index,true);
 	}
-	astnode_sprintf_postfix(compound_statement,"%s} } }",compound_statement->postfix);
+	//TP: the three braces close the block loops (or the dummy scopes stencilgen opens instead of them).
+	//    Kernels with block loops call AC_INTERNAL_after_inner_block_loops after the inner two loops (see gen_x_inner_block_loops in stencilgen.c)
+	if(has_block_loops(kernel_index) && !AC_CPU_BUILD)
+		astnode_sprintf_postfix(compound_statement,"%s} } AC_INTERNAL_after_inner_block_loops(); }",compound_statement->postfix);
+	else
+		astnode_sprintf_postfix(compound_statement,"%s} } }",compound_statement->postfix);
 	//TP: have extra loops because we have the loop inside the kernel
 	if(AC_CPU_BUILD) astnode_sprintf_postfix(compound_statement,"%s} } }",compound_statement->postfix);
 	//TP: the ballot after the block loops is only for the final warp reductions of the scalar reductions,
