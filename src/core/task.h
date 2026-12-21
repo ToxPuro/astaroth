@@ -449,6 +449,55 @@ typedef class ReduceTask : public Task {
     bool nothing_to_communicate{};
     bool reduces_profiles{};
     bool cuda_aware_mpi_for_profiles{};
+
+    //IK: batched profile reductions (AC_batched_profile_reductions)
+    bool batched{};
+    struct BatchedProfile {
+	Profile prof;
+	Volume start, end;                       // bounds before transpose
+	Volume transposed_start, transposed_end; // bounds after transpose
+	size_t out_offset;                       // first segment in batch_d_out
+	size_t count;                            // number of segments (= values communicated)
+	size_t dst_offset;                       // where the values go in the profile buffer
+    };
+    struct BatchedGroup {
+	MPI_Comm comm;
+	size_t out_offset;
+	size_t count;
+    };
+    std::vector<BatchedProfile> batch_profiles{};
+    std::vector<BatchedGroup>   batch_groups{};
+    size_t   batch_total{};
+    size_t   batch_max_count{};
+    const AcReal* batch_d_in{};
+    AcReal*  batch_d_out{};
+    AcReal*  batch_h_out{};
+    size_t*  batch_d_begin{};
+    size_t*  batch_d_end{};
+    AcReal*  batch_tmp{};
+    size_t   batch_tmp_size{};
+    size_t   batch_tmp_bytes{};
+    AcProfileScatter* batch_h_desc{};
+    AcProfileScatter* batch_d_desc{};
+    std::vector<AcProfileScatter> batch_desc_uploaded{};
+    void batched_setup();
+    void batched_reduce();
+    void batched_communicate();
+    void batched_load();
+
+    //IK: global scalar outputs combined into one MPI_Iallreduce per (type, op)
+    struct ScalarGroup {
+	AcType type;
+	AcReduceOp op;
+	std::vector<size_t> outputs;   // indices into reduce_outputs
+	size_t offset;                 // first slot in the scalar_buf of this type
+    };
+    std::vector<ScalarGroup> scalar_groups{};
+    std::vector<AcReal> scalar_buf_real{};
+    std::vector<int>    scalar_buf_int{};
+#if AC_DOUBLE_PRECISION
+    std::vector<float>  scalar_buf_float{};
+#endif
   public:
     ReduceTask(AcTaskDefinition op, int order_, int region_tag, const Volume start, const Volume nn, Device device_,
                 std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_);

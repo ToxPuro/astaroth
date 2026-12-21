@@ -237,6 +237,9 @@ typedef struct {
 
     AcScratchpadStates* scratchpad_states;
     AcReduceBuffer profile_reduce_buffers[NUM_PROFILES+1];
+    //IK: the transposed buffers of all reduced profiles live in this one allocation,
+    //    so that the profiles of a reduce task can be reduced with a single segmented reduce call
+    AcReal* profile_transposed_pool;
 
 } VertexBufferArray;
 

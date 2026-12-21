@@ -265,6 +265,23 @@ main(void)
       const AcReal end_time   = MPI_Wtime();
       fprintf(stderr,"Calculating integrals took: %.14e\n",end_time-start_time);
     }
+    //IK: optional correctness dump of all real outputs (POISSON_DUMP=<file>), to compare
+    //    AC_batched_profile_reductions = true against false
+    if(const char* dump = getenv("POISSON_DUMP"))
+    {
+      acGridSynchronizeStream(STREAM_ALL);
+      if(pid == 0)
+      {
+        FILE* fp = fopen(dump,"wb");
+        ERRCHK_ALWAYS(fp);
+        for(int i = 0; i < NUM_REAL_OUTPUTS; ++i)
+        {
+          const AcReal val = acDeviceGetRealOutput(acGridGetDevice(),(AcRealOutputParam)i);
+          fwrite(&val,sizeof(AcReal),1,fp);
+        }
+        fclose(fp);
+      }
+    }
     //TP: does not matter which harmonic we choose since all of them take the same amount of memory
     //
     const Volume nn = acGetLocalNN(info);

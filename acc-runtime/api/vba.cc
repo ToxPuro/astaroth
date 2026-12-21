@@ -143,6 +143,26 @@ init_scratchpads(VertexBufferArray* vba)
     memset(vba->scratchpad_states,0,sizeof(AcScratchpadStates));
     // Reductions
     {
+	//IK: allocate the transposed buffers of all reduced profiles in one pool (same total size as before,
+	//    each slice padded to 32 elements) so that one segmented reduce can cover several profiles
+	vba->profile_transposed_pool = NULL;
+	size_t pool_offsets[NUM_PROFILES+1]{};
+	size_t pool_count = 0;
+	for(int p = 0; p < NUM_PROFILES; ++p)
+	{
+		const Profile prof = (Profile)p;
+		if(!profile_is_reduced(prof)) continue;
+		const auto dims = acGetProfileReduceScratchPadDims(prof,vba->profile_dims[prof]);
+		const AcShape shape = acGetTransposeBufferShape(acGetMeshOrderForProfile(prof_types[prof]),(Volume){dims.x,dims.y,dims.z});
+		pool_offsets[p] = pool_count;
+		pool_count += ((acShapeSize(shape) + 31)/32)*32;
+	}
+	if(pool_count > 0)
+	{
+		check_if_free_memory_for_profile_reductions(pool_count*sizeof(AcReal));
+		ERRCHK_CUDA_ALWAYS(acMalloc((void**)&vba->profile_transposed_pool,pool_count*sizeof(AcReal)));
+		ERRCHK_ALWAYS(vba->profile_transposed_pool);
+	}
 	//TP: this is dangerous since it is not always true for DSL reductions but for now keep it
     	for(int i = 0; i < NUM_REAL_SCRATCHPADS; ++i) {
 	    const size_t bytes =  
@@ -175,10 +195,8 @@ init_scratchpads(VertexBufferArray* vba)
 	    	    check_if_free_memory_for_profile_reductions(dims.x*dims.y*dims.z*sizeof(AcReal));
 		    if(profile_is_reduced(prof))
 		    {
-		    	vba->profile_reduce_buffers[prof].transposed = acBufferCreateTransposed(
-		    			vba->profile_reduce_buffers[prof].src,
-		    			acGetMeshOrderForProfile(prof_types[prof])
-		    			  );
+		    	const AcShape shape = acGetTransposeBufferShape(acGetMeshOrderForProfile(prof_types[prof]),acGetVolumeFromShape(vba->profile_reduce_buffers[prof].src.shape));
+		    	vba->profile_reduce_buffers[prof].transposed = (AcBuffer){vba->profile_transposed_pool + pool_offsets[prof],acShapeSize(shape),true,shape};
 		    }
 		    else
 		    {
@@ -447,14 +465,17 @@ destroy_profiles(VertexBufferArray* vba)
 {
     for(int i = 0; i < NUM_PROFILES; ++i)
     {
-        //TP: will break if allocated with compressed memory but too lazy to fix now: :(
-        acDeviceFree((void**)&(vba->profile_reduce_buffers[i].transposed),0);
+        //IK: the transposed buffers are slices of profile_transposed_pool, which is freed once below
+        vba->profile_reduce_buffers[i].transposed.data = NULL;
         ac_free_scratchpad_real(i+NUM_REAL_OUTPUTS);
 
         ERRCHK_CUDA_ALWAYS(acFree(*vba->profile_reduce_buffers[i].cub_tmp));
 	free(vba->profile_reduce_buffers[i].cub_tmp);
 	free(vba->profile_reduce_buffers[i].cub_tmp_size);
     }
+    //TP: will break if allocated with compressed memory but too lazy to fix now: :(
+    if(vba->profile_transposed_pool) ERRCHK_CUDA_ALWAYS(acFree(vba->profile_transposed_pool));
+    vba->profile_transposed_pool = NULL;
 }
 
 static void

@@ -112,6 +112,36 @@ acReduceProfileWithBounds(const Profile prof, AcReduceBuffer buffer, AcReal* dst
 AcResult
 acReduceProfile(const Profile prof, AcReduceBuffer buffer, AcReal* dst, const cudaStream_t stream);
 
+//IK: building blocks for reducing all profiles of a reduce task with a single segmented reduce call.
+//    The transposed buffers of all profiles have to be in the same allocation (VertexBufferArray::profile_transposed_pool)
+AcResult
+acTransposeProfileWithBounds(const Profile prof, AcReduceBuffer buffer, const cudaStream_t stream, const Volume start, const Volume end);
+
+// Number of segments (= output values) that acReduceProfileWithBounds would produce for these bounds
+size_t
+acGetProfileReduceNumSegments(const Profile prof, AcReduceBuffer buffer, const Volume start_after_transpose, const Volume end_after_transpose);
+
+// Writes the begin/end offsets (relative to base) of the segments that acReduceProfileWithBounds would reduce
+void
+acGetProfileReduceSegmentOffsets(const Profile prof, AcReduceBuffer buffer, const Volume start_after_transpose, const Volume end_after_transpose,
+                                 const AcReal* base, size_t* begin_offsets, size_t* end_offsets);
+
+// One cub::DeviceSegmentedReduce::Sum over arbitrary segments of d_in. tmp_bytes caches the temp storage size (0 = not queried yet)
+AcResult
+acSegmentedReduceBatched(const cudaStream_t stream, const AcReal* d_in, const size_t num_segments,
+                         const size_t* d_begin_offsets, const size_t* d_end_offsets, AcReal* d_out,
+                         AcReal** tmp, size_t* tmp_size, size_t* tmp_bytes);
+
+typedef struct {
+	AcReal* dst;
+	size_t  src_offset;
+	size_t  count;
+} AcProfileScatter;
+
+// dst[i] = src[src_offset+i] for every descriptor, in one kernel launch (d_desc is on the device)
+AcResult
+acScatterProfiles(const cudaStream_t stream, const AcReal* src, const AcProfileScatter* d_desc, const size_t num_desc, const size_t max_count);
+
 
 AcResult
 acReduceClean();

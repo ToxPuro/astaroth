@@ -373,6 +373,12 @@ bool AC_use_cuda_aware_mpi = true;
  */
 bool AC_use_cuda_aware_mpi_for_profile_reductions  = false;
 /**
+ * Reduce all profiles of a reduce task with a single segmented reduce call, and communicate them with one
+ * MPI_Iallreduce per profile type (one device-to-host copy in total). Global scalar outputs are combined into one
+ * MPI_Iallreduce per (type, operation). False keeps the old one-call-per-profile path.
+ */
+bool AC_batched_profile_reductions  = false;
+/**
  * Grid coarsening in z near the y boundaries (Pencil Code's coarsening in phi near the poles
  * in spherical coordinates). If > 1, the processes at the lower (upper) y boundary have for
  * k=1..AC_coarse_z_ncoarse-1 the coarsened rows y=AC_nmin.y+k-1 (y=AC_nlocal_max.y-k), in which
