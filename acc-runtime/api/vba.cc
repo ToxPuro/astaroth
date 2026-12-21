@@ -166,9 +166,19 @@ check_if_free_memory_for_profile_reductions(const size_t bytes)
 
 static AcResult ac_flush_scratchpad(VertexBufferArray vba, const int variable, const AcType type, const AcReduceOp op);
 
-//TP: the transposed buffers of the reduced profiles are slices of one pool (see ReduceTask::batched_setup), each padded to 32 elements.
-//    slice_bytes[prof] is the requested size of the slice of each profile. If the layout changes the whole pool is reallocated (grown or shrunk)
-//    and the slices are reassigned, so the contents of all transposed buffers are lost: they are only temporaries of the reductions.
+//TP: for profiles whose memory order for the reduction is the identity (e.g. Z profiles: the partial sums of each z are already contiguous)
+//    the transpose would only copy the scratchpad. So the scratchpad itself is the slice of the profile in the pool and is reduced directly
+static bool
+profile_reduces_in_place(const Profile prof)
+{
+	return profile_is_reduced(prof) && acGetMeshOrderForProfile(prof_types[prof]) == XYZ;
+}
+
+//TP: the transposed buffers of the reduced profiles, and the scratchpads of the profiles reduced in place, are slices of one pool
+//    (see ReduceTask::batched_setup), each padded to 32 elements. slice_bytes[prof] is the requested size of the slice of each profile.
+//    If the layout changes the whole pool is reallocated (grown or shrunk) and the slices are reassigned.
+//    The transposed buffers are only temporaries of the reductions, but the scratchpads hold the partial sums of the kernels that are not yet reduced:
+//    their contents are kept if the size of their slice does not change, otherwise they are flushed as a resized scratchpad would be.
 //    The handles are shared by all copies of the VertexBufferArray
 static void
 resize_profile_transposed_pool(const VertexBufferArray vba, const size_t* slice_bytes)
@@ -184,26 +194,44 @@ resize_profile_transposed_pool(const VertexBufferArray vba, const size_t* slice_
 		total += bytes;
 	}
 	if(!changed) return;
-	//TP: will break if allocated with compressed memory but too lazy to fix now: :(
-	if(*vba.profile_transposed_pool) ERRCHK_CUDA_ALWAYS(acFree(*vba.profile_transposed_pool));
-	*vba.profile_transposed_pool       = NULL;
-	*vba.profile_transposed_pool_bytes = 0;
+	AcReal* new_pool = NULL;
 	if(total > 0)
 	{
 		check_if_free_memory_for_profile_reductions(total);
-		ERRCHK_CUDA_ALWAYS(acMalloc((void**)vba.profile_transposed_pool,total));
-		ERRCHK_ALWAYS(*vba.profile_transposed_pool);
-		*vba.profile_transposed_pool_bytes = total;
+		ERRCHK_CUDA_ALWAYS(acMalloc((void**)&new_pool,total));
+		ERRCHK_ALWAYS(new_pool);
 	}
+	//TP: the kernels writing the partial sums have to be done before they are moved
+	ERRCHK_CUDA_ALWAYS(acDeviceSynchronize());
+	bool flush[NUM_PROFILES+1]{};
 	size_t offset = 0;
 	for(int prof = 0; prof < NUM_PROFILES; ++prof)
 	{
 		if(!profile_is_reduced(Profile(prof))) continue;
 		const AcReduceBuffer& buffer = vba.profile_reduce_buffers[prof];
 		const size_t bytes = ((slice_bytes[prof] + padding - 1)/padding)*padding;
-		*buffer.transposed_handle = bytes > 0 ? (AcReal*)((char*)*vba.profile_transposed_pool + offset) : NULL;
+		AcReal* slice = bytes > 0 ? (AcReal*)((char*)new_pool + offset) : NULL;
+		if(profile_reduces_in_place(Profile(prof)))
+		{
+			const bool keep = bytes > 0 && bytes == *buffer.transposed_bytes && *buffer.transposed_handle;
+			if(keep) ERRCHK_CUDA_ALWAYS(acMemcpy(slice,*buffer.transposed_handle,bytes,cudaMemcpyDeviceToDevice));
+			flush[prof] = bytes > 0 && !keep;
+		}
+		*buffer.transposed_handle = slice;
 		*buffer.transposed_bytes  = bytes;
 		offset += bytes;
+	}
+	//TP: will break if allocated with compressed memory but too lazy to fix now: :(
+	if(*vba.profile_transposed_pool) ERRCHK_CUDA_ALWAYS(acFree(*vba.profile_transposed_pool));
+	*vba.profile_transposed_pool       = new_pool;
+	*vba.profile_transposed_pool_bytes = total;
+	for(int prof = 0; prof < NUM_PROFILES; ++prof)
+	{
+		if(!profile_reduces_in_place(Profile(prof))) continue;
+		const int i = NUM_REAL_OUTPUTS + prof;
+		const AcReduceBuffer& buffer = vba.profile_reduce_buffers[prof];
+		ac_set_scratchpad_external_real(i,*buffer.transposed_handle,*buffer.transposed_bytes);
+		if(flush[prof]) ac_flush_scratchpad(vba,prof,AC_PROF_TYPE,vba.scratchpad_states->reals[i]);
 	}
 }
 
@@ -221,7 +249,15 @@ allocate_profile_scratchpad(const VertexBufferArray vba, const Profile prof, con
 	const int i = NUM_REAL_OUTPUTS + prof;
 	const size_t bytes = get_profile_reduce_scratchpad_size(prof,vba,tile);
 	const AcReduceBuffer& buffer = vba.profile_reduce_buffers[prof];
-	if(*ac_get_scratchpad_size_real(i) < bytes)
+	if(*ac_get_scratchpad_size_real(i) < bytes && profile_reduces_in_place(prof))
+	{
+		//TP: also flushes the grown slice
+		size_t slice_bytes[NUM_PROFILES+1]{};
+		get_profile_transposed_slice_bytes(vba,slice_bytes);
+		slice_bytes[prof] = bytes;
+		resize_profile_transposed_pool(vba,slice_bytes);
+	}
+	else if(*ac_get_scratchpad_size_real(i) < bytes)
 	{
 		check_if_free_memory_for_profile_reductions(bytes);
 		//TP: also flushes the new allocation
@@ -244,6 +280,8 @@ profile_scratchpad_growth_bytes(const VertexBufferArray vba, const Profile prof,
 	const size_t src_bytes = *ac_get_scratchpad_size_real(NUM_REAL_OUTPUTS + prof);
 	//TP: the transposed buffer has the same number of elements as the scratchpad
 	const size_t transposed_bytes = *buffer.transposed_bytes;
+	//TP: the scratchpad of a profile reduced in place is its slice of the pool
+	if(profile_reduces_in_place(prof)) return bytes > src_bytes ? bytes - src_bytes : 0;
 	return (bytes > src_bytes ? bytes - src_bytes : 0) + (bytes > transposed_bytes ? bytes - transposed_bytes : 0);
 }
 
@@ -281,6 +319,16 @@ acVBAShrinkProfileScratchpads(const VertexBufferArray vba, const int3* kernel_ti
 		}
 		const int i = NUM_REAL_OUTPUTS + prof;
 		const AcReduceBuffer& buffer = vba.profile_reduce_buffers[prof];
+		if(profile_reduces_in_place(Profile(prof)))
+		{
+			//TP: shrunk (and flushed) as a slice of the pool below
+			if(slice_bytes[prof] > needed_bytes)
+			{
+				slice_bytes[prof] = needed_bytes;
+				if(needed_bytes > 0) *buffer.written_tile = needed_tile;
+			}
+			continue;
+		}
 		if(*ac_get_scratchpad_size_real(i) > needed_bytes)
 		{
 			ac_free_scratchpad_real(i);
@@ -318,7 +366,14 @@ acVBAGetProfileReduceBuffer(const VertexBufferArray vba, const Profile prof)
 	res.transposed.shape = acGetTransposeBufferShape(res.mem_order,acGetVolumeFromShape(res.src.shape));
 	res.transposed.count = acShapeSize(res.transposed.shape);
 	const size_t transposed_bytes = res.transposed.count*sizeof(AcReal);
-	if(*res.transposed_bytes < transposed_bytes)
+	if(profile_reduces_in_place(prof))
+	{
+		//TP: the scratchpad is the transposed buffer, allocate_profile_scratchpad made it large enough. Growing the pool here would
+		//    move the partial sums only after they have been read through a stale pointer, so it must not be needed
+		ERRCHK_ALWAYS(*res.transposed_bytes >= transposed_bytes);
+		ERRCHK_ALWAYS(*res.transposed_handle == *res.src_handle);
+	}
+	else if(*res.transposed_bytes < transposed_bytes)
 	{
 		//TP: grows the slice of this profile in the common pool, which moves the slices of all profiles
 		size_t slice_bytes[NUM_PROFILES+1]{};

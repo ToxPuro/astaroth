@@ -1907,6 +1907,10 @@ gen_array_declarations(const char* datatype_scalar, const ASTNode* root)
                       "size_t d_reduce_scratchpads_size_%s[NUM_%s_OUTPUTS+1];",
                       define_name, uppr_name);
                   acc_source_add_declaration(
+                      reduce_helpers, ACC_SRC_DECL_PUBLIC,
+                      "bool d_reduce_scratchpads_external_%s[NUM_%s_OUTPUTS+1];",
+                      define_name, uppr_name);
+                  acc_source_add_declaration(
                       reduce_helpers, ACC_SRC_DECL_PUBLIC | ACC_SRC_DECL_DEVICE | ACC_SRC_DECL_CONSTANT,
                       "%s d_reduce_%s_res_symbol[NUM_%s_OUTPUTS+1];",
                       datatype_scalar, define_name, uppr_name);
@@ -1925,6 +1929,11 @@ gen_array_declarations(const char* datatype_scalar, const ASTNode* root)
                   acc_source_add_declaration(
                       reduce_helpers, ACC_SRC_DECL_PUBLIC,
                       "size_t d_reduce_scratchpads_size_%s[NUM_%s_SCRATCHPADS];",
+                      define_name, uppr_name);
+                  //TP: whether the storage of the scratchpad is owned by someone else, see ac_set_scratchpad_external_%s
+                  acc_source_add_declaration(
+                      reduce_helpers, ACC_SRC_DECL_PUBLIC,
+                      "bool d_reduce_scratchpads_external_%s[NUM_%s_SCRATCHPADS];",
                       define_name, uppr_name);
                   acc_source_add_declaration(
                       reduce_helpers, ACC_SRC_DECL_PUBLIC | ACC_SRC_DECL_DEVICE | ACC_SRC_DECL_CONSTANT,
@@ -1951,12 +1960,33 @@ gen_array_declarations(const char* datatype_scalar, const ASTNode* root)
                     "ERRCHK_CUDA_ALWAYS(acMalloc((void**)&d_reduce_scratchpads_%s[i],bytes));\n"
                     "ERRCHK_CUDA_ALWAYS(acMemcpyToSymbol(d_symbol_reduce_scratchpads_%s,&d_reduce_scratchpads_%s[i],sizeof(%s*), sizeof(%s*)*i,cudaMemcpyHostToDevice));\n"
                     "d_reduce_scratchpads_size_%s[i] = bytes;\n"
+                    "d_reduce_scratchpads_external_%s[i] = false;\n"
                     "acKernelFlush(0,d_reduce_scratchpads_%s[i], bytes/sizeof(%s),get_reduce_state_flush_var_%s(state));\n"
                     "return &d_reduce_scratchpads_%s[i];\n",
                     // clang-format on
                     define_name, define_name, define_name, datatype_scalar,
-                    datatype_scalar, define_name, define_name, datatype_scalar,
+                    datatype_scalar, define_name, define_name, define_name, datatype_scalar,
                     define_name, define_name);
+
+                //TP: makes the scratchpad use storage owned by the caller (e.g. a slice of the pool of the profile reductions, see vba.cc).
+                //    The previous own storage is freed, the contents are not flushed and ac_free_scratchpad_%s does not free external storage
+                func = acc_source_get_function(
+                    reduce_helpers, 0, "ac_set_scratchpad_external_%s", define_name);
+                acc_source_function_set_qualifiers(func, "void");
+                acc_source_function_set_params(
+                    func,
+                    "(const size_t i, %s* storage, const size_t bytes)", datatype_scalar);
+                acc_source_function_add_impl(
+                    func,
+                    // clang-format off
+                    "if(!d_reduce_scratchpads_external_%s[i] && d_reduce_scratchpads_%s[i]) ERRCHK_CUDA_ALWAYS(acFree(d_reduce_scratchpads_%s[i]));\n"
+                    "d_reduce_scratchpads_%s[i] = storage;\n"
+                    "d_reduce_scratchpads_size_%s[i] = bytes;\n"
+                    "d_reduce_scratchpads_external_%s[i] = true;\n"
+                    "ERRCHK_CUDA_ALWAYS(acMemcpyToSymbol(d_symbol_reduce_scratchpads_%s,&d_reduce_scratchpads_%s[i],sizeof(%s*), sizeof(%s*)*i,cudaMemcpyHostToDevice));\n",
+                    // clang-format on
+                    define_name, define_name, define_name, define_name, define_name, define_name,
+                    define_name, define_name, datatype_scalar, datatype_scalar);
 
                 func = acc_source_get_function(reduce_helpers, 0,
                                                "ac_get_scratchpad_size_%s",
@@ -1975,13 +2005,14 @@ gen_array_declarations(const char* datatype_scalar, const ASTNode* root)
                 acc_source_function_add_impl(
                     func,
                     // clang-format off
-                    "if(d_reduce_scratchpads_%s[i]) ERRCHK_CUDA_ALWAYS(acFree(d_reduce_scratchpads_%s[i]));\n"
+                    "if(!d_reduce_scratchpads_external_%s[i] && d_reduce_scratchpads_%s[i]) ERRCHK_CUDA_ALWAYS(acFree(d_reduce_scratchpads_%s[i]));\n"
                     "d_reduce_scratchpads_%s[i] = NULL;\n"
+                    "d_reduce_scratchpads_external_%s[i] = false;\n"
                     "ERRCHK_CUDA_ALWAYS(acMemcpyToSymbol(d_symbol_reduce_scratchpads_%s,&d_reduce_scratchpads_%s[i],sizeof(%s*), sizeof(%s*)*i,cudaMemcpyHostToDevice));\n"
                     "d_reduce_scratchpads_size_%s[i] = 0;\n",
                     // clang-format on
-                    define_name, define_name, define_name, define_name,
-                    define_name, datatype_scalar, datatype_scalar, define_name);
+                    define_name, define_name, define_name, define_name, define_name,
+                    define_name, define_name, datatype_scalar, datatype_scalar, define_name);
 
                 func = acc_source_get_function(reduce_helpers, 0,
                                                "ac_resize_scratchpad_%s",

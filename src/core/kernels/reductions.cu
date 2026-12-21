@@ -395,7 +395,9 @@ acReduceProfileWithBounds(const Profile prof, AcReduceBuffer buffer, AcReal* dst
     const AcMeshOrder order    = acGetMeshOrderForProfile(type);
 
 
-    acTransposeWithBounds(order,buffer.src.data,buffer.transposed.data,acGetVolumeFromShape(buffer.src.shape),start,end,stream);
+    //TP: the profiles whose order is the identity are reduced directly from the scratchpad (see profile_reduces_in_place in vba.cc)
+    if(buffer.transposed.data != buffer.src.data)
+	    acTransposeWithBounds(order,buffer.src.data,buffer.transposed.data,acGetVolumeFromShape(buffer.src.shape),start,end,stream);
 
     const Volume dims = end_after_transpose-start_after_transpose;
 
@@ -425,7 +427,9 @@ acTransposeProfileWithBounds(const Profile prof, AcReduceBuffer buffer, const cu
     if(buffer.src.data == NULL)        return AC_NOT_ALLOCATED;
     if(buffer.transposed.data == NULL) return AC_NOT_ALLOCATED;
     const AcMeshOrder order = acGetMeshOrderForProfile(prof_types[prof]);
-    acTransposeWithBounds(order,buffer.src.data,buffer.transposed.data,acGetVolumeFromShape(buffer.src.shape),start,end,stream);
+    //TP: the profiles whose order is the identity are reduced directly from the scratchpad (see profile_reduces_in_place in vba.cc)
+    if(buffer.transposed.data != buffer.src.data)
+	    acTransposeWithBounds(order,buffer.src.data,buffer.transposed.data,acGetVolumeFromShape(buffer.src.shape),start,end,stream);
     return AC_SUCCESS;
 }
 
