@@ -1,0 +1,6 @@
+## cg-bench: one CG kernel in three variants (fused DSL reduction / separate buffer + CUB / two DSL kernels)
+add_executable(cg-bench main.cc cub_sum.cu)
+if (USE_HIP)
+	set_source_files_properties(cub_sum.cu PROPERTIES LANGUAGE HIP)
+endif()
+target_link_libraries(cg-bench astaroth_core astaroth_utils)
