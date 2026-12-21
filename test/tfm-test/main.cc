@@ -86,6 +86,27 @@ main(void)
 
     const auto graph = acGetOptimizedDSLTaskGraph(AC_tfm_update);
     acGridExecuteTaskGraph(graph,1);
+    //IK: optional correctness dump: all profiles of this rank after the first step, to compare
+    //    AC_batched_profile_reductions = true against false (TFM_DUMP=<prefix>)
+    if(const char* dump = getenv("TFM_DUMP"))
+    {
+      acGridSynchronizeStream(STREAM_ALL);
+      char path[4096];
+      snprintf(path,sizeof(path),"%s.rank%d.bin",dump,pid);
+      FILE* fp = fopen(path,"wb");
+      ERRCHK_ALWAYS(fp);
+      const auto mlocal = as_size_t(acDeviceGetLocalConfig(acGridGetDevice())[AC_mlocal]);
+      for(int p = 0; p < NUM_PROFILES; ++p)
+      {
+        const size_t count = prof_count((Profile)p,mlocal);
+        std::vector<AcReal> buf(count);
+        AcMesh tmp{};
+        tmp.profile[p] = buf.data();
+        acDeviceStoreProfile(acGridGetDevice(),(Profile)p,&tmp);
+        fwrite(buf.data(),sizeof(AcReal),count,fp);
+      }
+      fclose(fp);
+    }
     for(int i = 0; i < 10; ++i) acGridExecuteTaskGraph(graph,1);
     for(int i = 0; i < 100; ++i)
     {

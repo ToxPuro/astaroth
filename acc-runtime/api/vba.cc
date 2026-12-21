@@ -153,6 +153,54 @@ check_if_free_memory_for_profile_reductions(const size_t bytes)
 
 static AcResult ac_flush_scratchpad(VertexBufferArray vba, const int variable, const AcType type, const AcReduceOp op);
 
+//TP: the transposed buffers of the reduced profiles are slices of one pool (see ReduceTask::batched_setup), each padded to 32 elements.
+//    slice_bytes[prof] is the requested size of the slice of each profile. If the layout changes the whole pool is reallocated (grown or shrunk)
+//    and the slices are reassigned, so the contents of all transposed buffers are lost: they are only temporaries of the reductions.
+//    The handles are shared by all copies of the VertexBufferArray
+static void
+resize_profile_transposed_pool(const VertexBufferArray vba, const size_t* slice_bytes)
+{
+	const size_t padding = 32*sizeof(AcReal);
+	bool changed = false;
+	size_t total = 0;
+	for(int prof = 0; prof < NUM_PROFILES; ++prof)
+	{
+		if(!profile_is_reduced(Profile(prof))) continue;
+		const size_t bytes = ((slice_bytes[prof] + padding - 1)/padding)*padding;
+		changed |= bytes != *vba.profile_reduce_buffers[prof].transposed_bytes;
+		total += bytes;
+	}
+	if(!changed) return;
+	//TP: will break if allocated with compressed memory but too lazy to fix now: :(
+	if(*vba.profile_transposed_pool) ERRCHK_CUDA_ALWAYS(acFree(*vba.profile_transposed_pool));
+	*vba.profile_transposed_pool       = NULL;
+	*vba.profile_transposed_pool_bytes = 0;
+	if(total > 0)
+	{
+		check_if_free_memory_for_profile_reductions(total);
+		ERRCHK_CUDA_ALWAYS(acMalloc((void**)vba.profile_transposed_pool,total));
+		ERRCHK_ALWAYS(*vba.profile_transposed_pool);
+		*vba.profile_transposed_pool_bytes = total;
+	}
+	size_t offset = 0;
+	for(int prof = 0; prof < NUM_PROFILES; ++prof)
+	{
+		if(!profile_is_reduced(Profile(prof))) continue;
+		const AcReduceBuffer& buffer = vba.profile_reduce_buffers[prof];
+		const size_t bytes = ((slice_bytes[prof] + padding - 1)/padding)*padding;
+		*buffer.transposed_handle = bytes > 0 ? (AcReal*)((char*)*vba.profile_transposed_pool + offset) : NULL;
+		*buffer.transposed_bytes  = bytes;
+		offset += bytes;
+	}
+}
+
+static void
+get_profile_transposed_slice_bytes(const VertexBufferArray vba, size_t* slice_bytes)
+{
+	for(int prof = 0; prof < NUM_PROFILES; ++prof)
+		slice_bytes[prof] = profile_is_reduced(Profile(prof)) ? *vba.profile_reduce_buffers[prof].transposed_bytes : 0;
+}
+
 static void
 allocate_profile_scratchpad(const VertexBufferArray vba, const Profile prof, const int3 tile)
 {
@@ -201,6 +249,8 @@ acVBAProfileScratchpadGrowthBytes(const VertexBufferArray vba, const AcKernel ke
 AcResult
 acVBAShrinkProfileScratchpads(const VertexBufferArray vba, const int3* kernel_tiles)
 {
+	size_t slice_bytes[NUM_PROFILES+1]{};
+	get_profile_transposed_slice_bytes(vba,slice_bytes);
 	for(int prof = 0; prof < NUM_PROFILES; ++prof)
 	{
 		if(!profile_is_reduced(Profile(prof))) continue;
@@ -224,14 +274,10 @@ acVBAShrinkProfileScratchpads(const VertexBufferArray vba, const int3* kernel_ti
 			ac_allocate_scratchpad_real(i,needed_bytes,vba.scratchpad_states->reals[i]);
 			if(needed_bytes > 0) *buffer.written_tile = needed_tile;
 		}
-		//TP: the transposed buffer is reallocated lazily at the time of the reduction
-		if(*buffer.transposed_bytes > needed_bytes)
-		{
-			ERRCHK_CUDA_ALWAYS(acFree(*buffer.transposed_handle));
-			*buffer.transposed_handle = NULL;
-			*buffer.transposed_bytes  = 0;
-		}
+		//TP: the transposed buffer has the same number of elements as the scratchpad, it is grown again lazily at the time of the reduction if needed
+		if(slice_bytes[prof] > needed_bytes) slice_bytes[prof] = needed_bytes;
 	}
+	resize_profile_transposed_pool(vba,slice_bytes);
 	return AC_SUCCESS;
 }
 
@@ -261,11 +307,11 @@ acVBAGetProfileReduceBuffer(const VertexBufferArray vba, const Profile prof)
 	const size_t transposed_bytes = res.transposed.count*sizeof(AcReal);
 	if(*res.transposed_bytes < transposed_bytes)
 	{
-		check_if_free_memory_for_profile_reductions(transposed_bytes);
-		if(*res.transposed_handle) ERRCHK_CUDA_ALWAYS(acFree(*res.transposed_handle));
-		*res.transposed_handle = NULL;
-		ERRCHK_CUDA_ALWAYS(acMalloc((void**)res.transposed_handle,transposed_bytes));
-		*res.transposed_bytes = transposed_bytes;
+		//TP: grows the slice of this profile in the common pool, which moves the slices of all profiles
+		size_t slice_bytes[NUM_PROFILES+1]{};
+		get_profile_transposed_slice_bytes(vba,slice_bytes);
+		slice_bytes[prof] = transposed_bytes;
+		resize_profile_transposed_pool(vba,slice_bytes);
 	}
 	res.src.data        = *res.src_handle;
 	res.transposed.data = *res.transposed_handle;
@@ -279,6 +325,12 @@ init_scratchpads(VertexBufferArray* vba)
     memset(vba->scratchpad_states,0,sizeof(AcScratchpadStates));
     // Reductions
     {
+	//IK: the transposed buffers of all reduced profiles are slices of one pool so that one segmented reduce can cover several profiles.
+	//TP: allocated lazily like the scratchpads, see resize_profile_transposed_pool
+	vba->profile_transposed_pool = (AcReal**)malloc(sizeof(AcReal*));
+	*vba->profile_transposed_pool = NULL;
+	vba->profile_transposed_pool_bytes = (size_t*)malloc(sizeof(size_t));
+	*vba->profile_transposed_pool_bytes = 0;
 	//TP: this is dangerous since it is not always true for DSL reductions but for now keep it
     	for(int i = 0; i < NUM_REAL_SCRATCHPADS; ++i) {
 	    //TP: all scratchpads, including the ones for profile reductions, are allocated lazily when a kernel needing them is launched
@@ -534,8 +586,7 @@ destroy_profiles(VertexBufferArray* vba)
 {
     for(int i = 0; i < NUM_PROFILES; ++i)
     {
-        //TP: will break if allocated with compressed memory but too lazy to fix now: :(
-        if(*vba->profile_reduce_buffers[i].transposed_handle) ERRCHK_CUDA_ALWAYS(acFree(*vba->profile_reduce_buffers[i].transposed_handle));
+        //IK: the transposed buffers are slices of profile_transposed_pool, which is freed once below
         free(vba->profile_reduce_buffers[i].transposed_handle);
         vba->profile_reduce_buffers[i].transposed_handle = NULL;
         free(vba->profile_reduce_buffers[i].transposed_bytes);
@@ -550,6 +601,12 @@ destroy_profiles(VertexBufferArray* vba)
 	free(vba->profile_reduce_buffers[i].cub_tmp);
 	free(vba->profile_reduce_buffers[i].cub_tmp_size);
     }
+    //TP: will break if allocated with compressed memory but too lazy to fix now: :(
+    if(*vba->profile_transposed_pool) ERRCHK_CUDA_ALWAYS(acFree(*vba->profile_transposed_pool));
+    free(vba->profile_transposed_pool);
+    vba->profile_transposed_pool = NULL;
+    free(vba->profile_transposed_pool_bytes);
+    vba->profile_transposed_pool_bytes = NULL;
 }
 
 static void

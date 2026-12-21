@@ -292,6 +292,12 @@ typedef struct {
 
     AcScratchpadStates* scratchpad_states;
     AcReduceBuffer profile_reduce_buffers[NUM_PROFILES+1];
+    //IK: the transposed buffers of all reduced profiles live in this one allocation,
+    //    so that the profiles of a reduce task can be reduced with a single segmented reduce call
+    //TP: resized as a whole when the transposed buffer of any profile has to grow or shrink (see resize_profile_transposed_pool in vba.cc).
+    //    Behind handles like the transposed buffers so that all copies of the VertexBufferArray see the current pool
+    AcReal** profile_transposed_pool;
+    size_t*  profile_transposed_pool_bytes;
 
     // If true (default) acLaunchKernelBase launches the contiguous variant of a kernel
     // (smaller kernel parameter list) when all the fields the kernel uses are of the default

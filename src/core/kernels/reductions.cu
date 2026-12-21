@@ -416,3 +416,110 @@ acReduceProfile(const Profile prof, AcReduceBuffer buffer, AcReal* dst, const cu
 {
 	return acReduceProfileWithBounds(prof,buffer,dst,stream,(Volume){0,0,0},acGetVolumeFromShape(buffer.src.shape),(Volume){0,0,0},acGetVolumeFromShape(buffer.transposed.shape));
 }
+
+//IK: batched profile reductions (see kernels.h)
+AcResult
+acTransposeProfileWithBounds(const Profile prof, AcReduceBuffer buffer, const cudaStream_t stream, const Volume start, const Volume end)
+{
+    if constexpr (NUM_PROFILES == 0) return AC_FAILURE;
+    if(buffer.src.data == NULL)        return AC_NOT_ALLOCATED;
+    if(buffer.transposed.data == NULL) return AC_NOT_ALLOCATED;
+    const AcMeshOrder order = acGetMeshOrderForProfile(prof_types[prof]);
+    acTransposeWithBounds(order,buffer.src.data,buffer.transposed.data,acGetVolumeFromShape(buffer.src.shape),start,end,stream);
+    return AC_SUCCESS;
+}
+
+size_t
+acGetProfileReduceNumSegments(const Profile prof, AcReduceBuffer buffer, const Volume start_after_transpose, const Volume end_after_transpose)
+{
+    if constexpr (NUM_PROFILES == 0) return 0;
+    const AcProfileType type = prof_types[prof];
+    const Volume dims = end_after_transpose-start_after_transpose;
+    //Same as in acReduceProfileWithBounds
+    return (type & ONE_DIMENSIONAL_PROFILE) ? dims.z*buffer.transposed.shape.w
+	                                    : dims.y*dims.z*buffer.transposed.shape.w;
+}
+
+void
+acGetProfileReduceSegmentOffsets(const Profile prof, AcReduceBuffer buffer, const Volume start_after_transpose, const Volume end_after_transpose,
+                                 const AcReal* base, size_t* begin_offsets, size_t* end_offsets)
+{
+    if constexpr (NUM_PROFILES == 0) return;
+    const Volume dims = end_after_transpose-start_after_transpose;
+    const size_t num_segments = acGetProfileReduceNumSegments(prof,buffer,start_after_transpose,end_after_transpose);
+    const size_t count = buffer.transposed.shape.w*dims.x*dims.y*dims.z;
+    ERRCHK_ALWAYS(num_segments > 0);
+    ERRCHK_ALWAYS(count % num_segments == 0);
+    const AcReal* reduce_src = buffer.transposed.data
+	    		      + start_after_transpose.x + start_after_transpose.y*buffer.transposed.shape.x + start_after_transpose.z*buffer.transposed.shape.x*buffer.transposed.shape.y;
+    ERRCHK_ALWAYS(reduce_src >= base);
+    const size_t first = (size_t)(reduce_src - base);
+    const size_t len   = count/num_segments;
+    //Same segments as get_offsets() gives acSegmentedReduce in acReduceProfileWithBounds
+    for(size_t i = 0; i < num_segments; ++i)
+    {
+	    begin_offsets[i] = first + i*len;
+	    end_offsets[i]   = first + (i+1)*len;
+    }
+}
+
+#if AC_CPU_BUILD
+AcResult
+acSegmentedReduceBatched(const cudaStream_t, const AcReal*, const size_t,
+                         const size_t*, const size_t*, AcReal*,
+                         AcReal**, size_t*, size_t*)
+{
+	printf("acSegmentedReduceBatched not supported yet for CPU-only BUILD!\n");
+	exit(EXIT_FAILURE);
+	return AC_FAILURE;
+}
+AcResult
+acScatterProfiles(const cudaStream_t, const AcReal*, const AcProfileScatter*, const size_t, const size_t)
+{
+	printf("acScatterProfiles not supported yet for CPU-only BUILD!\n");
+	exit(EXIT_FAILURE);
+	return AC_FAILURE;
+}
+#else
+AcResult
+acSegmentedReduceBatched(const cudaStream_t stream, const AcReal* d_in, const size_t num_segments,
+                         const size_t* d_begin_offsets, const size_t* d_end_offsets, AcReal* d_out,
+                         AcReal** tmp, size_t* tmp_size, size_t* tmp_bytes)
+{
+  ERRCHK_ALWAYS(num_segments > 0);
+  if(*tmp_bytes == 0)
+  {
+	  void* d_temp_storage = NULL;
+	  ERRCHK_CUDA(cub::DeviceSegmentedReduce::Sum(d_temp_storage, *tmp_bytes, d_in,
+	                                  d_out, (int)num_segments, d_begin_offsets, d_end_offsets,
+	                                  stream));
+	  *tmp_size = acDeviceResize((void**)tmp,*tmp_size,*tmp_bytes);
+  }
+  size_t bytes = *tmp_bytes;
+  ERRCHK_CUDA(cub::DeviceSegmentedReduce::Sum((void*)(*tmp), bytes, d_in,
+                            d_out, (int)num_segments, d_begin_offsets, d_end_offsets,
+                            stream));
+  ERRCHK_CUDA_KERNEL();
+  return AC_SUCCESS;
+}
+
+static __global__ void
+scatter_profiles_kernel(const AcReal* src, const AcProfileScatter* desc)
+{
+	const AcProfileScatter d = desc[blockIdx.y];
+	for(size_t i = (size_t)blockIdx.x*blockDim.x + threadIdx.x; i < d.count; i += (size_t)gridDim.x*blockDim.x)
+		d.dst[i] = src[d.src_offset + i];
+}
+
+AcResult
+acScatterProfiles(const cudaStream_t stream, const AcReal* src, const AcProfileScatter* d_desc, const size_t num_desc, const size_t max_count)
+{
+	if(num_desc == 0 || max_count == 0) return AC_SUCCESS;
+	const unsigned tpb = 256;
+	const size_t blocks_needed = (max_count + tpb - 1)/tpb;
+	const unsigned bpg = (unsigned)(blocks_needed < 64 ? blocks_needed : 64);
+	scatter_profiles_kernel<<<dim3(bpg,(unsigned)num_desc,1),dim3(tpb,1,1),0,stream>>>(src,d_desc);
+	ERRCHK_CUDA_KERNEL();
+	return AC_SUCCESS;
+}
+#endif
