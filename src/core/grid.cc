@@ -2464,7 +2464,7 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
 
 	    const bool no_halo = (op.halo_sizes.x + op.halo_sizes.y + op.halo_sizes.z == 0);
 
-	    const int max_comp_facet_class = (no_halo || oned_launch || raytracing || single_gpu_optim || too_small_dims || user_set_small_dims) ? 0 : 3;
+	    const int max_comp_facet_class = (no_halo || oned_launch || raytracing || single_gpu_optim || too_small_dims || user_set_small_dims) ? 0 : grid.submesh.info[AC_max_compute_facet_class];
 	    {
             	for (int tag = Region::min_comp_tag; tag < Region::max_comp_tag; tag++) {
 		    if(acGridGetLocalMeshInfo()[AC_dimension_inactive].x  && Region::tag_to_id(tag).x != 0) continue;

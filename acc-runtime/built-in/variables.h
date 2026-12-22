@@ -506,6 +506,10 @@ run_const bool AC_allow_non_divisible_grid = false
  * Size below of which grids are never decomposed into regions for taskgraphs
  */
 dconst int3 AC_no_mantle_below_this_size = (int3){0,0,0}
+/**
+ * 3: core + 26 regions, 2: edges absorb corners, 1: faces absorb edges and corners
+ */
+dconst int AC_max_compute_facet_class = 3
 
 dconst int3 AC_set_tpb = (int3){0,0,0}
 
