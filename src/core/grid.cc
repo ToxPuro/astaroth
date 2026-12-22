@@ -2348,6 +2348,33 @@ reduced_profiles_are_read_across_halos(const std::vector<AcTaskDefinition>& ops,
     return false;
 }
 
+static bool
+can_batch_halo_moves(const AcTaskDefinition& op, const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks)
+{
+    const AcMeshInfo config = acDeviceGetLocalConfig(grid.device);
+    if (!config[AC_batch_halo_moves]) return false;
+#if AC_LAGRANGIAN_GRID
+    return false;
+#endif
+    if (NUM_HALF_PRECISION_FIELDS + NUM_SINGLE_PRECISION_FIELDS != 0) return false;
+    if (config[AC_coarse_z_ncoarse] > 1) return false;
+    if (op.ray_direction != (int3){0, 0, 0} || op.red_black_state != AC_RED_BLACK_STATE_NONE) return false;
+    const VertexBufferArray vba = acDeviceGetVBA(grid.device);
+    const size3_t m             = vba.computational_dims.m1;
+    size_t n_active             = 0;
+    for (const auto& task : tasks) {
+        if (!task->active) continue;
+        if (!task->sendingToItself()) return false;
+        if (task->input_regions[0].memory.fields != tasks[0]->input_regions[0].memory.fields) return false;
+        for (const Field f : task->input_regions[0].memory.fields) {
+            const size3_t fm = vba.dims[f].m1;
+            if (fm.x != m.x || fm.y != m.y || fm.z != m.z) return false;
+        }
+        ++n_active;
+    }
+    return n_active > 1;
+}
+
 std::vector<size_t>
 task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition>& ops, const bool globally_imposed_bcs)
 {
@@ -2507,6 +2534,7 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
         }
 
         case TASKTYPE_HALOEXCHANGE: {
+            std::vector<std::shared_ptr<HaloExchangeTask>> op_halo_tasks;
 	    if(NGHOST == 0) continue;
 	    if(globally_imposed_bcs)
 	    {
@@ -2567,10 +2595,27 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
                 if (op.include_boundaries || !Region::is_on_boundary(grid.decomposition, ac_pid(), tag, boundary, ac_proc_mapping_strategy())) {
                     auto task = std::make_shared<HaloExchangeTask>(op, i, start, dims, tag0, tag, grid_info,
                                                                    grid.device, swap_offset,false);
+                    op_halo_tasks.push_back(task);
+                }
+            }
+            if (can_batch_halo_moves(op, op_halo_tasks)) {
+                std::vector<std::shared_ptr<HaloExchangeTask>> moved;
+                for (auto& task : op_halo_tasks) {
+                    if (task->active) moved.push_back(task);
+                    else {
+                        graph->halo_tasks.push_back(task);
+                        graph->all_tasks.push_back(task);
+                    }
+                }
+                graph->all_tasks.push_back(std::make_shared<HaloMoveBatchTask>(op, i, moved, grid.device, swap_offset));
+            }
+            else {
+                for (auto& task : op_halo_tasks) {
                     graph->halo_tasks.push_back(task);
                     graph->all_tasks.push_back(task);
                 }
             }
+            op_halo_tasks.clear();
             acVerboseLogFromRootProc(ac_pid(), "Halo exchange tasks created\n");
             if(op.ray_direction == (int3){0,0,0} || op.receiving) grid.mpi_tag_space_count++;
             break;
@@ -2904,6 +2949,22 @@ calculate_dependencies(AcTaskGraph* graph, const std::vector<AcTaskDefinition> o
     //
     //In theory doing the vertex buffer dependencies in this manner would be also more precise but there is not really a an actual use case where it would help
     //so postponed until it would actually help
+    const auto parts_of = [](const auto& task) -> std::vector<const Region*> {
+        std::vector<const Region*> res;
+        if (task->output_parts.empty()) res.push_back(&task->output_region);
+        for (const auto& r : task->output_parts) res.push_back(&r);
+        return res;
+    };
+    const auto writes_overlap = [&parts_of](const auto& preq, const Region* r) {
+        for (const Region* p : parts_of(preq))
+            if (p->overlaps(r)) return true;
+        return false;
+    };
+    const auto outputs_overlap = [&parts_of, &writes_overlap](const auto& preq, const auto& dept) {
+        for (const Region* d : parts_of(dept))
+            if (writes_overlap(preq, d)) return true;
+        return false;
+    };
     const auto profile_overlap = [&kernel_analysis_info,&profile_overlap_in_regions](const auto preq_task, const auto dept_task)
     {
 	if(dept_task->isComputeTask() && preq_task->isComputeTask())
@@ -2954,12 +3015,12 @@ calculate_dependencies(AcTaskGraph* graph, const std::vector<AcTaskDefinition> o
 			bool preq_output_overlaps_with_input = false;
 			for(const auto& input_region : dept_task->input_regions)
 			{
-				preq_output_overlaps_with_input |= preq_task->output_region.overlaps(&input_region);
+				preq_output_overlaps_with_input |= writes_overlap(preq_task, &input_region);
 			}
                         if (dept_task->active &&
                             (
 			     preq_output_overlaps_with_input  ||
-                             preq_task->output_region.overlaps(&dept_task->output_region) ||
+                             outputs_overlap(preq_task, dept_task) ||
 			     profile_overlap(preq_task,dept_task)
 			    )
 			    ) {

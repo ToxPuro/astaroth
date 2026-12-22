@@ -67,6 +67,17 @@ AcResult
 acKernelMoveData(const cudaStream_t stream, const Volume src_start, const Volume dst_start, const Volume src_dims, const Volume dst_dims, VertexBufferArray vba,
                           const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs);
 
+typedef struct {
+    int3 src;
+    int3 dst;
+    int3 dims;
+    int begin;
+} AcMoveSegment;
+
+AcResult
+acKernelMoveSegments(const cudaStream_t stream, const AcMoveSegment* d_segments, const int num_segments, const int total,
+                     const VertexBufferArray vba, const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs);
+
 size_t acKernelReduceGetMinimumScratchpadSize(const int3 max_dims);
 
 size_t acKernelReduceGetMinimumScratchpadSizeBytes(const int3 max_dims);

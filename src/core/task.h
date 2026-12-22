@@ -178,6 +178,7 @@ typedef class Task {
     std::vector<Region> input_regions;
     Region output_region;
     Region launch_region;
+    std::vector<Region> output_parts; // if set, the exact written regions (output_region is their bounding box)
 
     std::vector<AcRealParam> input_parameters;
 
@@ -366,6 +367,25 @@ typedef class HaloExchangeTask : public Task {
     bool test();
     bool isHaloExchangeTask();
 } HaloExchangeTask;
+
+enum class HaloMoveBatchState { Waiting = Task::wait_state, Moving };
+
+typedef class HaloMoveBatchTask : public Task {
+  private:
+    std::vector<VertexBufferHandle> fields;
+    AcMoveSegment* d_segments = NULL;
+    int num_segments          = 0;
+    int total                 = 0;
+  public:
+    HaloMoveBatchTask(AcTaskDefinition op, int order_, const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks,
+                      Device device_, std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_);
+    ~HaloMoveBatchTask();
+    HaloMoveBatchTask(const HaloMoveBatchTask& other)            = delete;
+    HaloMoveBatchTask& operator=(const HaloMoveBatchTask& other) = delete;
+
+    void advance(const TraceFile* trace_file);
+    bool test();
+} HaloMoveBatchTask;
 
 enum class MPIScanTaskState { Waiting = Task::wait_state, Packing, Communicating, Unpacking };
 

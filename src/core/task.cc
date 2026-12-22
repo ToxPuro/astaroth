@@ -2412,6 +2412,92 @@ HaloExchangeTask::advance(const TraceFile* trace_file)
     }
 }
 
+static std::vector<Region>
+batch_input_regions(const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks)
+{
+    std::vector<Region> res;
+    for (const auto& t : tasks) res.push_back(t->input_regions[0]);
+    return res;
+}
+
+static Region
+batch_bounding_box(const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks)
+{
+    Region box = tasks[0]->output_region;
+    int3 lo = to_int3(box.position);
+    int3 hi = lo + to_int3(box.dims);
+    for (const auto& t : tasks) {
+        const int3 p = to_int3(t->output_region.position);
+        const int3 q = p + to_int3(t->output_region.dims);
+        lo = (int3){std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = (int3){std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+    }
+    box.position = (Volume){(size_t)lo.x, (size_t)lo.y, (size_t)lo.z};
+    box.dims     = (Volume){(size_t)(hi.x - lo.x), (size_t)(hi.y - lo.y), (size_t)(hi.z - lo.z)};
+    box.volume   = box.dims.x * box.dims.y * box.dims.z;
+    return box;
+}
+
+HaloMoveBatchTask::HaloMoveBatchTask(AcTaskDefinition op, int order_,
+                                     const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks, Device device_,
+                                     std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_)
+    : Task(order_, batch_input_regions(tasks), batch_bounding_box(tasks), op, device_, swap_offset_)
+{
+    stream = acquire_stream(device, true);
+    syncVBA();
+    fields = tasks[0]->input_regions[0].memory.fields;
+
+    std::vector<AcMoveSegment> segments;
+    for (const auto& t : tasks) {
+        const Region& in = t->input_regions[0];
+        ERRCHK_ALWAYS(in.dims == t->output_region.dims);
+        ERRCHK_ALWAYS(in.memory.fields == fields);
+        if (in.volume == 0) continue;
+        segments.push_back((AcMoveSegment){to_int3(in.position), to_int3(t->output_region.position), to_int3(in.dims), total});
+        total += (int)in.volume;
+        output_parts.push_back(t->output_region);
+    }
+    num_segments = (int)segments.size();
+    if (num_segments > 0) {
+        ERRCHK_CUDA_ALWAYS(acMalloc((void**)&d_segments, num_segments * sizeof(AcMoveSegment)));
+        ERRCHK_CUDA_ALWAYS(acMemcpy(d_segments, segments.data(), num_segments * sizeof(AcMoveSegment), cudaMemcpyHostToDevice));
+    }
+    active    = true;
+    name      = "Halo move batch " + std::to_string(order_) + " (" + std::to_string(num_segments) + " segments)";
+    task_type = TASKTYPE_HALOEXCHANGE;
+}
+
+HaloMoveBatchTask::~HaloMoveBatchTask()
+{
+    set_device(device);
+    if (d_segments) acFree(d_segments);
+}
+
+bool
+HaloMoveBatchTask::test()
+{
+    return poll_stream();
+}
+
+void
+HaloMoveBatchTask::advance(const TraceFile* trace_file)
+{
+    switch (static_cast<HaloMoveBatchState>(state)) {
+    case HaloMoveBatchState::Waiting:
+        trace_file->trace(this, "waiting", "moving");
+        acKernelMoveSegments(stream, d_segments, num_segments, total, vba, fields.data(), fields.size());
+        state = static_cast<int>(HaloMoveBatchState::Moving);
+        break;
+    case HaloMoveBatchState::Moving:
+        trace_file->trace(this, "moving", "waiting");
+        acStreamSynchronize(stream);
+        state = static_cast<int>(HaloMoveBatchState::Waiting);
+        break;
+    default:
+        ERROR("HaloMoveBatchTask in an invalid state.");
+    }
+}
+
 int
 get_nprocs(const int3 ray_direction)
 {

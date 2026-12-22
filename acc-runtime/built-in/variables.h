@@ -345,6 +345,10 @@ run_const AcPrecision AC_halo_exchange_precision = AC_REAL_PRECISION;
  * Option to handle the single gpu case with the same code as the multi-GPU case.
  */
 run_const bool AC_skip_single_gpu_optim = false;
+/**
+ * On a single process, move all halo segments of an exchange with one kernel launch instead of one per segment.
+ */
+run_const bool AC_batch_halo_moves = false;
 
 /**
  * Specifies the coordinate system. See AcCoordinateSystem for possible options.
