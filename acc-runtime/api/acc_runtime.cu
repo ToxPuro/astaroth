@@ -446,6 +446,9 @@ ac_shrink_scratchpads_to_fit(VertexBufferArray vba, const AcScratchpadSizes& min
 size_t get_free_mem();
 //TP: leave some headroom so that e.g. cub temporary storage still fits after autotuning. Set from AC_autotune_memory_headroom
 static size_t autotune_memory_headroom = 64ul << 20;
+static bool autotune_time_profile_reductions = false;
+AcResult acReduceProfile(const Profile prof, AcReduceBuffer buffer, AcReal* dst, const cudaStream_t stream);
+size_t acGetProfileReduceNumSegments(const Profile prof, AcReduceBuffer buffer, const Volume start_after_transpose, const Volume end_after_transpose);
 
 //TP: vba.on_device.reduction_tile has to be set to the tile of the configuration
 static bool
@@ -817,6 +820,7 @@ acRuntimeInit(const AcMeshInfo config)
   autotune_block_factors = config[AC_autotune_thread_block_loop_factors];
   ERRCHK_ALWAYS(config[AC_autotune_memory_headroom] >= 0);
   autotune_memory_headroom = (size_t)config[AC_autotune_memory_headroom];
+  autotune_time_profile_reductions = config[AC_autotune_time_profile_reductions];
   default_block_factor   = config[AC_thread_block_loop_factors];
   for (int kernel = 0; kernel < NUM_KERNELS; ++kernel)
   {
@@ -1773,6 +1777,12 @@ measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end
   acLoadUniform(AC_autotuning_at_work, true);
   auto gmem_backups = backup_written_gmem_arrays(kernel);
   size_t n_skipped_for_memory = 0;
+  std::vector<Profile> timed_profiles;
+  if (autotune_time_profile_reductions && !AC_CPU_BUILD)
+	  for (int prof = 0; prof < NUM_PROFILES; ++prof)
+		  if (kernel_reduces_profile(kernel, Profile(prof))) timed_profiles.push_back(Profile(prof));
+  AcReal* reduce_dst       = NULL;
+  size_t reduce_dst_count  = 0;
   for (size_t sample  = start_samples; sample < end_samples; ++sample)
   {
         const dim3 tpb = samples[sample].tpb;
@@ -1802,10 +1812,26 @@ measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end
 
         launch_kernel_base(kernel,start,end,vba,bpg,tpb,smem,0,false,launch_bound);
         ERRCHK_CUDA_ALWAYS(acDeviceSynchronize());
+        std::vector<AcReduceBuffer> timed_buffers;
+        for (const Profile prof : timed_profiles)
+        {
+		timed_buffers.push_back(acVBAGetProfileReduceBuffer(vba, prof));
+		const AcReduceBuffer& buf = timed_buffers.back();
+		const size_t n = acGetProfileReduceNumSegments(prof, buf, (Volume){0,0,0}, acGetVolumeFromShape(buf.transposed.shape));
+		if (n > reduce_dst_count)
+		{
+			if (reduce_dst) acFree(reduce_dst);
+			ERRCHK_CUDA_ALWAYS(acMalloc((void**)&reduce_dst, n * sizeof(AcReal)));
+			reduce_dst_count = n;
+		}
+		acReduceProfile(prof, buf, reduce_dst, 0);
+        }
+        if (!timed_profiles.empty()) ERRCHK_CUDA_ALWAYS(acDeviceSynchronize());
         ERRCHK_CUDA(acEventRecord(tstart)); // Timing start
         for (int i = 0; i < num_iters; ++i)
 	{
         	launch_kernel_base(kernel,start,end,vba,bpg,tpb,smem,0,false,launch_bound);
+        	for (size_t p = 0; p < timed_profiles.size(); ++p) acReduceProfile(timed_profiles[p], timed_buffers[p], reduce_dst, 0);
 	}
         ERRCHK_CUDA(acEventRecord(tstop)); // Timing stop
         ERRCHK_CUDA(acEventSynchronize(tstop));
@@ -1842,6 +1868,7 @@ measure_autotune_samples(const AcKernel kernel, const int3 start, const int3 end
         //        tpb.x, tpb.y, tpb.z, (double)milliseconds / num_iters);
         // fflush(stdout);
   }
+  if (reduce_dst) acFree(reduce_dst);
   restore_written_gmem_arrays(gmem_backups);
   acLoadUniform(AC_autotuning_at_work, false);
   if (n_skipped_for_memory > 0)

@@ -304,6 +304,10 @@ bool AC_autotune_thread_block_loop_factors = true;
  */
 long long AC_autotune_memory_headroom = 67108864;
 /**
+ * Set true to include the profile reduction (transpose + CUB) in the autotuning timings.
+ */
+bool AC_autotune_time_profile_reductions = false;
+/**
  * Variable limiting threads per block for reduction-only kernels. Knowing this beforehand allows to safe some memory allocated for safety.
  */
 int3 AC_max_tpb_for_reduce_kernels = (int3){-1,8,8};
