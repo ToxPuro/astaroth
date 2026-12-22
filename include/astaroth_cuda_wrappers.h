@@ -62,6 +62,8 @@ acEventCreate(cudaEvent_t* event);
 cudaError_t
 acEventRecord(cudaEvent_t event);
 cudaError_t
+acEventRecordStream(cudaEvent_t event, cudaStream_t stream);
+cudaError_t
 acEventSynchronize(cudaEvent_t event);
 cudaError_t
 acEventElapsedTime(float* time, cudaEvent_t start_event, cudaEvent_t end_event);

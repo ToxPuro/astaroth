@@ -147,6 +147,24 @@ struct Region {
  * from their input and output regions. At the moment, this is done explicitly by comparing region
  * ids and happens in grid.cc:GridInit()
  */
+// Reduction phase timer, enabled with AC_time_reduction_phases
+typedef struct AcPhaseTimer {
+    cudaEvent_t start_event{};
+    cudaEvent_t stop_event{};
+    bool checked = false;
+    bool on      = false;
+    bool pending = false;
+    double wall  = 0;
+    bool enabled();
+    void start(const cudaStream_t stream);
+    void stop(const cudaStream_t stream);
+    void collect(const std::string& key);
+    void wall_start();
+    void wall_stop(const std::string& key);
+} AcPhaseTimer;
+
+void acPrintReductionPhaseTimes();
+
 typedef class Task {
   protected:
     Device device;
@@ -240,6 +258,7 @@ typedef class ComputeTask : public Task {
     ComputeTask(const ComputeTask& other)            = delete;
     ComputeTask& operator=(const ComputeTask& other) = delete;
     void compute();
+    AcPhaseTimer timer;
     void advance(const TraceFile* trace_file);
     bool test();
     bool isComputeTask();
@@ -487,6 +506,7 @@ typedef class ReduceTask : public Task {
     AcSubCommunicators sub_comms[3]{};
     AcProfileType reduces_only_prof{};
     bool nothing_to_communicate{};
+    AcPhaseTimer t_reduce, t_host, t_comm, t_load, t_total;
     bool reduces_profiles{};
     bool cuda_aware_mpi_for_profiles{};
 

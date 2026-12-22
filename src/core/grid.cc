@@ -1092,6 +1092,7 @@ acGridQuit(void)
 {
     ERRCHK_ALWAYS(grid.initialized);
     acGridSynchronizeStream(STREAM_ALL);
+    acPrintReductionPhaseTimes();
     halo_sync.state = AcHaloSyncState{};
 
     acGridClearTaskGraphCache();

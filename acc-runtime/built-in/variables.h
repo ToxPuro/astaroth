@@ -353,6 +353,10 @@ run_const bool AC_batch_halo_moves = false;
  * Set true to pack and unpack all halo segments of an exchange with one launch each (several processes).
  */
 run_const bool AC_batch_halo_packing = false;
+/**
+ * Set true to time each reduction phase; rank 0 prints the totals at acGridQuit.
+ */
+run_const bool AC_time_reduction_phases = false;
 
 /**
  * Specifies the coordinate system. See AcCoordinateSystem for possible options.

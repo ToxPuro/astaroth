@@ -259,6 +259,14 @@ acEventRecord(cudaEvent_t event)
 	return res;
 }
 cudaError_t
+acEventRecordStream(cudaEvent_t event, cudaStream_t stream)
+{
+	const auto res = cudaEventRecord(event, stream);
+        ERRCHK_CUDA(res);
+
+	return res;
+}
+cudaError_t
 acEventSynchronize(cudaEvent_t event)
 {
 	const auto res = cudaEventSynchronize(event);

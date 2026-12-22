@@ -157,6 +157,8 @@ acEventCreate(cudaEvent_t*){return cudaSuccess;}
 cudaError_t
 acEventRecord(cudaEvent_t){return cudaSuccess;}
 cudaError_t
+acEventRecordStream(cudaEvent_t, cudaStream_t){return cudaSuccess;}
+cudaError_t
 acEventSynchronize(cudaEvent_t){return cudaSuccess;}
 cudaError_t
 acEventElapsedTime(float* time, cudaEvent_t, cudaEvent_t) 

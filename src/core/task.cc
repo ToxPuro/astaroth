@@ -43,6 +43,7 @@
 #include <cassert>
 #include <cstring>
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -1544,6 +1545,83 @@ ComputeTask::RayUpdate(AcTaskDefinition op, int order_, const int3 boundary_id,c
 bool
 ComputeTask::isComputeTask() { return true; }
 
+typedef struct {
+    double ms = 0;
+    size_t n  = 0;
+} AcPhaseStat;
+
+static std::map<std::string, AcPhaseStat>&
+phase_stats()
+{
+    static std::map<std::string, AcPhaseStat> stats;
+    return stats;
+}
+
+bool
+AcPhaseTimer::enabled()
+{
+    if (!checked) {
+        checked = true;
+        on      = acDeviceGetLocalConfig(acGridGetDevice())[AC_time_reduction_phases];
+        if (on) {
+            acEventCreate(&start_event);
+            acEventCreate(&stop_event);
+        }
+    }
+    return on;
+}
+
+void
+AcPhaseTimer::start(const cudaStream_t stream)
+{
+    if (enabled()) acEventRecordStream(start_event, stream);
+}
+
+void
+AcPhaseTimer::stop(const cudaStream_t stream)
+{
+    if (!enabled()) return;
+    acEventRecordStream(stop_event, stream);
+    pending = true;
+}
+
+void
+AcPhaseTimer::collect(const std::string& key)
+{
+    if (!pending) return;
+    pending  = false;
+    float ms = 0;
+    acEventSynchronize(stop_event);
+    acEventElapsedTime(&ms, start_event, stop_event);
+    phase_stats()[key].ms += ms;
+    phase_stats()[key].n++;
+}
+
+void
+AcPhaseTimer::wall_start()
+{
+    if (enabled()) wall = MPI_Wtime();
+}
+
+void
+AcPhaseTimer::wall_stop(const std::string& key)
+{
+    if (!enabled()) return;
+    phase_stats()[key].ms += (MPI_Wtime() - wall) * 1e3;
+    phase_stats()[key].n++;
+}
+
+void
+acPrintReductionPhaseTimes()
+{
+    if (phase_stats().empty()) return;
+    if (ac_pid() == 0)
+        for (const auto& [key, s] : phase_stats())
+            fprintf(stderr, "AC phase %-60s calls %8zu total %12.3f ms per call %10.4f ms\n", key.c_str(), s.n, s.ms,
+                    s.n ? s.ms / s.n : 0.0);
+    phase_stats().clear();
+}
+
 //TP: the stream belongs to the task graph resource pool
 ComputeTask::~ComputeTask() {}
 
@@ -1558,7 +1636,9 @@ void
 ComputeTask::compute()
 {
     params.load_func->loader({&vba.on_device.kernel_input_params, device, (int)loop_cntr.i, {}, {}, params.kernel_enum});
+    timer.start(params.stream);
     acLaunchKernel(params.kernel_enum, params.stream, params.start, params.end, vba);
+    timer.stop(params.stream);
 }
 
 bool
@@ -1587,6 +1667,7 @@ ComputeTask::advance(const TraceFile* trace_file)
     }
     case ComputeState::Running: {
         trace_file->trace(this, "running", "waiting");
+        timer.collect(std::string("compute ") + kernel_names[params.kernel_enum]);
         state = static_cast<int>(ComputeState::Waiting);
         break;
     }
@@ -3540,52 +3621,68 @@ ReduceTask::advance(const TraceFile* trace_file)
     switch (static_cast<ReduceState>(state)) {
     case ReduceState::Waiting:
         trace_file->trace(this, "waiting", "reducing");
+        t_load.collect("reduce 5 load+scatter " + name);
+        t_total.wall_start();
+        t_reduce.start(stream);
         reduce();
+        t_reduce.stop(stream);
         state = static_cast<int>(ReduceState::Reducing);
         break;
     case ReduceState::Reducing:
     {
+	t_reduce.collect("reduce 2 local reduce " + name);
 	if(nothing_to_communicate)
 	{
         	trace_file->trace(this, "reducing", "waiting");
         	state = static_cast<int>(ReduceState::Waiting);
+		t_load.start(stream);
 		load_outputs();
+		t_load.stop(stream);
+		t_total.wall_stop("reduce 1 total (wall, without load) " + name);
         	break;
 	}
 	else if(!cuda_aware_mpi_for_profiles)
 	{
         	trace_file->trace(this, "reducing", "transferring");
         	state = static_cast<int>(ReduceState::Transferring);
+		t_host.start(stream);
 		transfer_to_host();
+		t_host.stop(stream);
         	break;
 	}
 	else
 	{
         	trace_file->trace(this, "reducing", "communicating");
         	state = static_cast<int>(ReduceState::Communicating);
+		t_comm.wall_start();
 		communicate();
         	break;
 	}
     }
     case ReduceState::Transferring:
     {
-
+        t_host.collect("reduce 3 device to host " + name);
         trace_file->trace(this, "tranferring", "communicating");
         state = static_cast<int>(ReduceState::Communicating);
+	t_comm.wall_start();
 	communicate();
         break;
     }
     case ReduceState::Communicating:
     {
-
+        t_comm.wall_stop("reduce 4 MPI (wall) " + name);
         trace_file->trace(this, "communicating", "loading");
         state = static_cast<int>(ReduceState::Loading);
+	t_load.start(stream);
 	load_outputs();
+	t_load.stop(stream);
         break;
     }
 
     case ReduceState::Loading:
     {
+        t_load.collect("reduce 5 load+scatter " + name);
+        t_total.wall_stop("reduce 1 total (wall) " + name);
         trace_file->trace(this, "loading", "waiting");
         state = static_cast<int>(ReduceState::Waiting);
         break;
