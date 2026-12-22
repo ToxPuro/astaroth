@@ -322,7 +322,9 @@ typedef struct HaloMessageSwapChain {
 
 enum class HaloExchangeState { Waiting = Task::wait_state, Packing, Exchanging, Unpacking, Moving };
 
+class HaloExchangeBatchTask;
 typedef class HaloExchangeTask : public Task {
+    friend class HaloExchangeBatchTask;
   private:
     bool sending;
     bool receiving;
@@ -386,6 +388,25 @@ typedef class HaloMoveBatchTask : public Task {
     void advance(const TraceFile* trace_file);
     bool test();
 } HaloMoveBatchTask;
+
+enum class HaloExchangeBatchState { Waiting = Task::wait_state, Packing, Exchanging, Unpacking };
+
+typedef class HaloExchangeBatchTask : public Task {
+  private:
+    std::vector<std::shared_ptr<HaloExchangeTask>> tasks;
+    std::vector<VertexBufferHandle> fields;
+    int total = 0;
+    AcPackSegments segments(const bool unpack);
+  public:
+    HaloExchangeBatchTask(AcTaskDefinition op, int order_, const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks_,
+                          Device device_, std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_);
+    HaloExchangeBatchTask(const HaloExchangeBatchTask& other)            = delete;
+    HaloExchangeBatchTask& operator=(const HaloExchangeBatchTask& other) = delete;
+
+    static bool can_batch(const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks);
+    void advance(const TraceFile* trace_file);
+    bool test();
+} HaloExchangeBatchTask;
 
 enum class MPIScanTaskState { Waiting = Task::wait_state, Packing, Communicating, Unpacking };
 

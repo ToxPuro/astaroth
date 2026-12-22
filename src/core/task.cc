@@ -2498,6 +2498,115 @@ HaloMoveBatchTask::advance(const TraceFile* trace_file)
     }
 }
 
+bool
+HaloExchangeBatchTask::can_batch(const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks)
+{
+    size_t n = 0;
+    const std::vector<Field>* fields = NULL;
+    for (const auto& t : tasks) {
+        if (!t->active) continue;
+        if (!t->sending || !t->receiving || t->shear_periodic || t->pole_periodic) return false;
+        if (t->red_black != AC_RED_BLACK_STATE_NONE || t->comm_precision != AC_REAL_PRECISION) return false;
+        if (t->sendingToItself()) return false;
+        const Region& in = t->input_regions[0];
+        if (!(in.dims == t->output_region.dims) || in.memory.fields != t->output_region.memory.fields) return false;
+        if (fields == NULL) fields = &in.memory.fields;
+        if (in.memory.fields != *fields) return false;
+        auto send = t->send_buffers.get_current_buffer();
+        auto recv = t->recv_buffers.get_current_buffer();
+        if (send->counterpart_ranks.size() != 1 || recv->counterpart_ranks.size() != 1) return false;
+        if ((size_t)send->real_length != in.volume * fields->size() || (size_t)recv->real_length != in.volume * fields->size()) return false;
+        ++n;
+    }
+    return n > 1 && n <= AC_MAX_PACK_SEGMENTS;
+}
+
+HaloExchangeBatchTask::HaloExchangeBatchTask(AcTaskDefinition op, int order_,
+                                             const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks_, Device device_,
+                                             std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES> swap_offset_)
+    : Task(order_, batch_input_regions(tasks_), batch_bounding_box(tasks_), op, device_, swap_offset_), tasks(tasks_)
+{
+    stream = acquire_stream(device, true);
+    syncVBA();
+    for (const Field f : tasks[0]->input_regions[0].memory.fields) fields.push_back((VertexBufferHandle)f);
+    std::sort(fields.begin(), fields.end());
+    for (const auto& t : tasks) {
+        total += (int)t->input_regions[0].volume;
+        output_parts.push_back(t->output_region);
+    }
+    active    = true;
+    name      = "Halo exchange batch " + std::to_string(order_) + " (" + std::to_string(tasks.size()) + " segments)";
+    task_type = TASKTYPE_HALOEXCHANGE;
+}
+
+AcPackSegments
+HaloExchangeBatchTask::segments(const bool unpack)
+{
+    AcPackSegments segs{};
+    int begin = 0;
+    for (const auto& t : tasks) {
+        const Region& r = unpack ? t->output_region : t->input_regions[0];
+        auto msg        = unpack ? t->recv_buffers.get_current_buffer() : t->send_buffers.get_current_buffer();
+        segs.seg[segs.n++] = (AcPackSegment){to_int3(r.position), to_int3(r.dims), begin, (AcReal*)msg->real_data};
+        begin += (int)r.volume;
+    }
+    return segs;
+}
+
+bool
+HaloExchangeBatchTask::test()
+{
+    switch (static_cast<HaloExchangeBatchState>(state)) {
+    case HaloExchangeBatchState::Packing:
+    case HaloExchangeBatchState::Unpacking:
+        return poll_stream();
+    case HaloExchangeBatchState::Exchanging: {
+        bool done = true;
+        for (const auto& t : tasks) {
+            auto msg = t->recv_buffers.get_current_buffer();
+            done &= mpi_test_all(msg->requests.size(), msg->requests.data());
+        }
+        return done;
+    }
+    default:
+        ERROR("HaloExchangeBatchTask in an invalid state.");
+        return false;
+    }
+}
+
+void
+HaloExchangeBatchTask::advance(const TraceFile* trace_file)
+{
+    switch (static_cast<HaloExchangeBatchState>(state)) {
+    case HaloExchangeBatchState::Waiting:
+        trace_file->trace(this, "waiting", "packing");
+        for (const auto& t : tasks) t->receive();
+        for (const auto& t : tasks) t->send_buffers.get_fresh_buffer();
+        acKernelPackSegments(stream, segments(false), total, vba, fields.data(), fields.size(), false);
+        state = static_cast<int>(HaloExchangeBatchState::Packing);
+        break;
+    case HaloExchangeBatchState::Packing:
+        trace_file->trace(this, "packing", "receiving");
+        for (const auto& t : tasks) t->send();
+        state = static_cast<int>(HaloExchangeBatchState::Exchanging);
+        break;
+    case HaloExchangeBatchState::Exchanging:
+        trace_file->trace(this, "receiving", "unpacking");
+        if (!ac_get_info()[AC_use_cuda_aware_mpi])
+            for (const auto& t : tasks) t->recv_buffers.get_current_buffer()->unpin(device, stream);
+        acKernelPackSegments(stream, segments(true), total, vba, fields.data(), fields.size(), true);
+        state = static_cast<int>(HaloExchangeBatchState::Unpacking);
+        break;
+    case HaloExchangeBatchState::Unpacking:
+        trace_file->trace(this, "unpacking", "waiting");
+        acStreamSynchronize(stream);
+        state = static_cast<int>(HaloExchangeBatchState::Waiting);
+        break;
+    default:
+        ERROR("HaloExchangeBatchTask in an invalid state.");
+    }
+}
+
 int
 get_nprocs(const int3 ray_direction)
 {

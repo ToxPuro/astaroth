@@ -253,3 +253,40 @@ acKernelMoveSegments(const cudaStream_t stream, const AcMoveSegment* d_segments,
     ERRCHK_CUDA_KERNEL();
     return AC_SUCCESS;
 }
+
+static __global__ void
+ac_pack_segments_kernel(const AcPackSegments segs, const int total, const AcMoveFields fields, const int num_fields,
+                        const size_t mx, const size_t mxy, const bool unpack)
+{
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+    int s = 0;
+    while (s + 1 < segs.n && segs.seg[s + 1].begin <= idx) ++s;
+    const AcPackSegment seg = segs.seg[s];
+    const int local  = idx - seg.begin;
+    const int vol    = seg.dims.x * seg.dims.y * seg.dims.z;
+    const int i      = local % seg.dims.x;
+    const int j      = (local / seg.dims.x) % seg.dims.y;
+    const int k      = local / (seg.dims.x * seg.dims.y);
+    const size_t vidx = (seg.pos.x + i) + (seg.pos.y + j) * mx + (seg.pos.z + k) * mxy;
+    if (unpack)
+        for (int f = 0; f < num_fields; ++f) fields.ptr[f][vidx] = seg.buf[local + f * vol];
+    else
+        for (int f = 0; f < num_fields; ++f) seg.buf[local + f * vol] = fields.ptr[f][vidx];
+}
+
+AcResult
+acKernelPackSegments(const cudaStream_t stream, const AcPackSegments segs, const int total, const VertexBufferArray vba,
+                     const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs, const bool unpack)
+{
+    if (total == 0 || num_vtxbufs == 0) return AC_SUCCESS;
+    ERRCHK_ALWAYS(num_vtxbufs <= NUM_VTXBUF_HANDLES);
+    AcMoveFields fields{};
+    for (size_t i = 0; i < num_vtxbufs; ++i) fields.ptr[i] = (AcReal*)vba.on_device.in[vtxbufs[i]];
+    const size3_t m = vba.computational_dims.m1;
+    const int tpb   = 256;
+    ac_pack_segments_kernel<<<(total + tpb - 1) / tpb, tpb, 0, stream>>>(segs, total, fields, (int)num_vtxbufs, m.x, m.x * m.y,
+                                                                       unpack);
+    ERRCHK_CUDA_KERNEL();
+    return AC_SUCCESS;
+}

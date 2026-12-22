@@ -2349,13 +2349,12 @@ reduced_profiles_are_read_across_halos(const std::vector<AcTaskDefinition>& ops,
 }
 
 static bool
-can_batch_halo_moves(const AcTaskDefinition& op, const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks)
+halo_batch_possible(const AcTaskDefinition& op, const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks)
 {
-    const AcMeshInfo config = acDeviceGetLocalConfig(grid.device);
-    if (!config[AC_batch_halo_moves]) return false;
 #if AC_LAGRANGIAN_GRID
     return false;
 #endif
+    const AcMeshInfo config = acDeviceGetLocalConfig(grid.device);
     if (NUM_HALF_PRECISION_FIELDS + NUM_SINGLE_PRECISION_FIELDS != 0) return false;
     if (config[AC_coarse_z_ncoarse] > 1) return false;
     if (op.ray_direction != (int3){0, 0, 0} || op.red_black_state != AC_RED_BLACK_STATE_NONE) return false;
@@ -2364,7 +2363,6 @@ can_batch_halo_moves(const AcTaskDefinition& op, const std::vector<std::shared_p
     size_t n_active             = 0;
     for (const auto& task : tasks) {
         if (!task->active) continue;
-        if (!task->sendingToItself()) return false;
         if (task->input_regions[0].memory.fields != tasks[0]->input_regions[0].memory.fields) return false;
         for (const Field f : task->input_regions[0].memory.fields) {
             const size3_t fm = vba.dims[f].m1;
@@ -2373,6 +2371,43 @@ can_batch_halo_moves(const AcTaskDefinition& op, const std::vector<std::shared_p
         ++n_active;
     }
     return n_active > 1;
+}
+
+static bool
+can_batch_halo_moves(const AcTaskDefinition& op, const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks)
+{
+    if (!acDeviceGetLocalConfig(grid.device)[AC_batch_halo_moves] || !halo_batch_possible(op, tasks)) return false;
+    for (const auto& task : tasks)
+        if (task->active && !task->sendingToItself()) return false;
+    return true;
+}
+
+static bool
+can_batch_halo_packing(const AcTaskDefinition& op, const std::vector<std::shared_ptr<HaloExchangeTask>>& tasks)
+{
+    return acDeviceGetLocalConfig(grid.device)[AC_batch_halo_packing] && halo_batch_possible(op, tasks) &&
+           HaloExchangeBatchTask::can_batch(tasks);
+}
+
+static void
+push_halo_tasks(AcTaskGraph* graph, const AcTaskDefinition& op, const size_t i, std::vector<std::shared_ptr<HaloExchangeTask>>& tasks,
+                const std::array<bool, NUM_VTXBUF_HANDLES+NUM_PROFILES>& swap_offset)
+{
+    const bool batch_moves   = can_batch_halo_moves(op, tasks);
+    const bool batch_packing = !batch_moves && can_batch_halo_packing(op, tasks);
+    std::vector<std::shared_ptr<HaloExchangeTask>> batched;
+    for (auto& task : tasks) {
+        if ((batch_moves || batch_packing) && task->active) batched.push_back(task);
+        else {
+            graph->halo_tasks.push_back(task);
+            graph->all_tasks.push_back(task);
+        }
+    }
+    if (batch_moves) graph->all_tasks.push_back(std::make_shared<HaloMoveBatchTask>(op, i, batched, grid.device, swap_offset));
+    if (batch_packing) graph->all_tasks.push_back(std::make_shared<HaloExchangeBatchTask>(op, i, batched, grid.device, swap_offset));
+    if ((batch_moves || batch_packing) && ac_pid() == 0)
+        fprintf(stderr, "AC batched halo %s: op %zu, %zu segments\n", batch_moves ? "moves" : "packing", i, batched.size());
+    tasks.clear();
 }
 
 std::vector<size_t>
@@ -2598,24 +2633,7 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
                     op_halo_tasks.push_back(task);
                 }
             }
-            if (can_batch_halo_moves(op, op_halo_tasks)) {
-                std::vector<std::shared_ptr<HaloExchangeTask>> moved;
-                for (auto& task : op_halo_tasks) {
-                    if (task->active) moved.push_back(task);
-                    else {
-                        graph->halo_tasks.push_back(task);
-                        graph->all_tasks.push_back(task);
-                    }
-                }
-                graph->all_tasks.push_back(std::make_shared<HaloMoveBatchTask>(op, i, moved, grid.device, swap_offset));
-            }
-            else {
-                for (auto& task : op_halo_tasks) {
-                    graph->halo_tasks.push_back(task);
-                    graph->all_tasks.push_back(task);
-                }
-            }
-            op_halo_tasks.clear();
+            push_halo_tasks(graph, op, i, op_halo_tasks, swap_offset);
             acVerboseLogFromRootProc(ac_pid(), "Halo exchange tasks created\n");
             if(op.ray_direction == (int3){0,0,0} || op.receiving) grid.mpi_tag_space_count++;
             break;
@@ -2645,6 +2663,7 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
         }
 
         case TASKTYPE_BOUNDCOND: {
+            std::vector<std::shared_ptr<HaloExchangeTask>> periodic_tasks;
 	    int tag0       = grid.mpi_tag_space_count * Region::max_halo_tag;
 	    //TP: this is because bcs of higher facet class can depend on the bcs of the lower facet classes
 	    //Take for example symmetric bc. At (-1,1,0) with boundary_normal (1,0,0) the bc would depend on (0,1,0)
@@ -2765,8 +2784,7 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
 				continue;
 		    	}
 		    }
-                    graph->halo_tasks.push_back(task);
-                    graph->all_tasks.push_back(task);
+                    periodic_tasks.push_back(task);
                     acVerboseLogFromRootProc(ac_pid(),
                                              "Done creating periodic bc task with tag%d\n",
                                              tag);
@@ -2787,6 +2805,7 @@ task_definitions_to_tasks(AcTaskGraph* graph, const std::vector<AcTaskDefinition
                 	graph->all_tasks.push_back(task);
 		}
             }
+            push_halo_tasks(graph, op, i, periodic_tasks, swap_offset);
             grid.mpi_tag_space_count += (op.kernel_enum  == BOUNDCOND_PERIODIC);
             acVerboseLogFromRootProc(ac_pid(), "Boundcond tasks created\n");
             break;

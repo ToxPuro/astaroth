@@ -74,6 +74,23 @@ typedef struct {
     int begin;
 } AcMoveSegment;
 
+#define AC_MAX_PACK_SEGMENTS (26)
+typedef struct {
+    int3 pos;
+    int3 dims;
+    int begin;
+    AcReal* buf;
+} AcPackSegment;
+
+typedef struct {
+    AcPackSegment seg[AC_MAX_PACK_SEGMENTS];
+    int n;
+} AcPackSegments;
+
+AcResult
+acKernelPackSegments(const cudaStream_t stream, const AcPackSegments segs, const int total, const VertexBufferArray vba,
+                     const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs, const bool unpack);
+
 AcResult
 acKernelMoveSegments(const cudaStream_t stream, const AcMoveSegment* d_segments, const int num_segments, const int total,
                      const VertexBufferArray vba, const VertexBufferHandle* vtxbufs, const size_t num_vtxbufs);

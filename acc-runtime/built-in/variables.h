@@ -346,9 +346,13 @@ run_const AcPrecision AC_halo_exchange_precision = AC_REAL_PRECISION;
  */
 run_const bool AC_skip_single_gpu_optim = false;
 /**
- * On a single process, move all halo segments of an exchange with one kernel launch instead of one per segment.
+ * Set true to move all halo segments of an exchange with one launch (single process).
  */
 run_const bool AC_batch_halo_moves = false;
+/**
+ * Set true to pack and unpack all halo segments of an exchange with one launch each (several processes).
+ */
+run_const bool AC_batch_halo_packing = false;
 
 /**
  * Specifies the coordinate system. See AcCoordinateSystem for possible options.
